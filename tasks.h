@@ -123,8 +123,11 @@ typedef struct process_t {
    int no_allocated; // mapped pages (via process_map_kobj)
    uint32_t heap_start; // heap/end of ds (vmem location)
    uint32_t heap_end; // 'break point'
-   char **launch_args;
+
+   char **launch_args; // todo: store on stack
    int launch_argc;
+   handle_t *launch_handles;
+   int launch_handle_c;
 
    void (*msg_func)(handle_t conn_h, uint32_t flags);
    bool msg_notify_pending; // msg event callback was dropped, requeue when slot opens
@@ -185,8 +188,8 @@ typedef enum {
 
 int create_task_entry(int index, uint32_t entry, uint32_t size, bool privileged, process_t *process);
 bool task_map_stack(task_state_t *task, int thread_no);
-bool setup_task_init(int index, bool focus, bool minimised);
-bool launch_task(int index, registers_t *regs, bool focus);
+bool setup_task_init(int index);
+bool setup_task_window(int index, bool focus, bool minimised);
 void task_discard_entry(int index);
 void free_launch_args(char **args, int argc);
 
@@ -196,8 +199,9 @@ void tasks_init();
 void switch_task(registers_t *regs, bool resume);
 bool switch_to_task(int index, registers_t *regs);
 void switch_from_user(registers_t *regs, int index);
-bool tasks_launch_binary(registers_t *regs, char *path);
-int tasks_setup_elf(char *path, int argc, char **args, bool focus, bool minimised);
+bool tasks_launch_binary(char *path);
+int tasks_launch_elf(char *path, int argc, char **args, bool focus, bool minimised);
+int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, uint32_t flags, bool focus, bool minimised);
 void task_abort_setup(int index);
 void unshare_heap_page(page_dir_entry_t *dir, uint32_t addr);
 uint32_t get_task_event_counter();
@@ -254,7 +258,7 @@ bool process_release_kobj(process_t *process, kobj_handle_t h);
 void process_release_kobjs(process_t *process);
 bool kobj_ref_can_copy(kobj_ref_t *ref, bool same_process, uint32_t rights);
 kobj_handle_t process_copy_kobj(process_t *send_process, process_t *receive_process, kobj_handle_t handle, uint32_t rights);
-bool process_copy_stdio(process_t *send_process, process_t *receive_process);
+bool process_copy_stdio(process_t *send_process, process_t *receive_process, kobj_handle_t handles[3]);
 kobj_handle_t get_process_stdio(process_t *process, int fd);
 kobj_handle_t process_resolve_handle(process_t *process, kobj_handle_t h);
 

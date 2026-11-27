@@ -113,6 +113,8 @@ process_t *create_process(uint32_t entry, uint32_t size, bool privileged) {
    process->heap_end = 0;
    process->launch_argc = 0;
    process->launch_args = NULL;
+   process->launch_handle_c = 0;
+   process->launch_handles = NULL;
    process->regions = NULL;
    process->msg_func = NULL;
    process->msg_notify_pending = false;
@@ -232,7 +234,27 @@ static void task_unmap_stack(task_state_t *task) {
       map(dir, guard, guard, 0, 0, 0);
 }
 
-bool setup_task_init(int index, bool focus, bool minimised) {
+bool setup_task_window(int index, bool focus, bool minimised) {
+   task_state_t *task = &tasks[index];
+   process_t *process = task->process;
+
+   int window = windowmgr_add();
+   if(window < 0) return false;
+
+   if(focus) {
+      windowmgr_focus_swap(NULL);
+      setSelectedWindowIndex(window);
+      window_draw_outline(getWindow(window), false);
+   }
+
+   if(minimised)
+      getWindow(window)->minimised = true;
+
+   process->window = window;
+   return true;
+}
+
+bool setup_task_init(int index) {
    task_state_t *task = &tasks[index];
 
    // note: tasks created here are always main thread
@@ -243,46 +265,8 @@ bool setup_task_init(int index, bool focus, bool minimised) {
    task->registers.cs = USR_CODE_SEG | 3;
    task->registers.eflags = 0x202; // interrupts enabled
    task->registers.ss = USR_DATA_SEG | 3;
-
-   int window = windowmgr_add();
-   if(window < 0)
-      return false;
    
-   process_t *process = task->process;
-   process->window = window;
-
-   if(focus) {
-      windowmgr_focus_swap(NULL);
-      setSelectedWindowIndex(window);
-      window_draw_outline(getWindow(window), false);
-   }
-
-   if(minimised)
-      getWindow(process->window)->minimised = true;
-
    task_event_counter++;
-   return true;
-}
-
-bool launch_task(int index, registers_t *regs, bool focus) {
-   int old_task = current_task;
-   current_task = index;
-
-   if(!setup_task_init(index, focus, false)) {
-      current_task = old_task;
-      return false;
-   }
-
-   if(old_task >= 0 && tasks[old_task].enabled) {
-      tasks[old_task].registers = *regs;
-   }
-
-   tasks[current_task].enabled = true;
-   swap_pagedir(get_current_task_pagedir());
-   *regs = tasks[current_task].registers;
-
-   extern tss_t tss_start;
-   tss_start.esp0 = tasks[current_task].kernel_stack_top;
    return true;
 }
 
@@ -428,6 +412,10 @@ static void end_process(registers_t *regs, process_t *process, int status) {
    // free launch args
    free_launch_args(process->launch_args, process->launch_argc);
 
+   // free launch handles
+   if(process->launch_handles)
+      kfree(process->launch_handles);
+
    process_free_vm(process);
 
    process_detach_obj(process, status);
@@ -558,7 +546,7 @@ void tasks_alloc() {
    }
 }
 
-bool tasks_launch_binary(registers_t *regs, char *path) {
+bool tasks_launch_binary(char *path) {
    int index = get_free_task_index();
    if(index == -1) {
       debug_printf("No free tasks\n");
@@ -577,44 +565,106 @@ bool tasks_launch_binary(registers_t *regs, char *path) {
       task_unreserve(index);
       return false;
    }
-   if(regs && !launch_task(index, regs, false)) {
-      debug_printf("tasks_launch_binary: launch failed\n");
-      task_discard_entry(index); // frees prog
+   // setup but don't launch
+   if(!setup_task_init(index)) {
+      debug_printf("tasks_launch_binary: setup failed\n");
+      task_discard_entry(index);
       return false;
-   } else if(!regs) {
-      // setup but don't launch
-      if(!setup_task_init(index, true, false)) {
-         debug_printf("tasks_launch_binary: setup failed\n");
-         task_discard_entry(index);
-         return false;
-      }
-      tasks[index].enabled = true;
    }
+   if(!setup_task_window(index, true, false)) {
+      debug_printf("tasks_launch_binary: create window failed\n");
+      task_discard_entry(index);
+      return false;
+   }
+   
+   tasks[index].enabled = true;
    gui_redrawall();
    return true;
 }
 
-// doesn't immediately switch, caller is responsible for enabling the task
-int tasks_setup_elf(char *path, int argc, char **args, bool focus, bool minimised) {
+// kernel process to launch elf process. doesn't enable
+int tasks_launch_elf(char *path, int argc, char **args, bool focus, bool minimised) {
    int fsize;
    uint8_t *prog = fs_read_file_kernel(path, &fsize);
    if(!prog) {
       gui_writestr("Not found\n", 0);
       return -1;
    }
-   int task_index = elf_setup(prog, fsize, argc, args, focus, minimised);
-   if(task_index >= 0) {
-      process_t *process = gettasks()[task_index].process;
-      strcpy(process->exe_path, path);
-   }
+   int index = process_spawn_elf(prog, fsize, argc, args, 0, 0, focus, minimised);
    kfree(prog);
-   return task_index;
+   return index;
+}
+
+static void task_push_args(task_state_t *task, char **args, int argc, handle_t *handles, int handle_c) {
+   // switch to tasks page dir to push args to stack
+   page_dir_entry_t *saved_dir = page_get_current();
+   swap_pagedir(task->process->page_dir);
+
+   task->registers.useresp -= 4;
+   ((uint32_t*)task->registers.useresp)[0] = (uint32_t)handles;
+   task->registers.useresp -= 4;
+   ((uint32_t*)task->registers.useresp)[0] = handle_c;
+   task->registers.useresp -= 4;
+   ((uint32_t*)task->registers.useresp)[0] = (uint32_t)args;
+   task->registers.useresp -= 4;
+   ((uint32_t*)task->registers.useresp)[0] = argc;
+   task->registers.useresp -= 4;
+   ((uint32_t*)task->registers.useresp)[0] = task->process->vmem_start;
+
+   task->process->launch_args = args;
+   task->process->launch_argc = argc;
+   task->process->launch_handles = handles;
+   task->process->launch_handle_c = handle_c;
+
+   swap_pagedir(saved_dir);
+}
+
+// spawn new elf process (caller must enable)
+int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, uint32_t flags, bool focus, bool minimised) {
+   int index = elf_setup(prog, size);
+   if(index < 0)
+      return -1;
+
+   // launch with window
+   if(!(flags & LAUNCH_NO_WINDOW)) {
+      if(!setup_task_window(index, focus, minimised)) {
+         task_abort_setup(index);
+         return -1;
+      }
+   }
+   
+   task_state_t *task = &gettasks()[index];
+
+   // setup handle array, populated by caller
+   handle_t *handle_array = NULL;
+   if(handle_count > 0) {
+      handle_array = page_alloc(sizeof(handle_t)*handle_count); // args must be page aligned
+      if(!handle_array) {
+         task_abort_setup(index);
+         return -1;
+      }
+   }
+
+   task_push_args(task, args, argc, handle_array, handle_count);
+   
+   page_dir_entry_t *dir = task->process->page_dir;
+   // map args
+   if(args) {
+      map_size(dir, (uint32_t)args, (uint32_t)args, sizeof(char*)*(argc+1), 1, 1, 0);
+      for(int i = 0; i < argc; i++)
+         map_size(dir, (uint32_t)args[i], (uint32_t)args[i], strlen(args[i])+1, 1, 1, 0);
+   }
+   // map handles array
+   map_size(dir, (uint32_t)handle_array, (uint32_t)handle_array, sizeof(handle_t)*handle_count, 1, 1, 0);
+
+   return index;
 }
 
 // abort & cleanup tasks_setup_elf
 void task_abort_setup(int index) {
    tasks[index].enabled = true; // must be enabled for end_task
-   end_task(index, NULL, END_STATUS_CREATE_FAILED);;
+   if(end_task(index, NULL, END_STATUS_CREATE_FAILED) == END_FAILED)
+      return;
 }
 
 static void idle_thread_main() {
@@ -1533,10 +1583,13 @@ kobj_handle_t process_copy_kobj(process_t *send_process, process_t *receive_proc
    return h;
 }
 
-bool process_copy_stdio(process_t *send_process, process_t *receive_process) {
+bool process_copy_stdio(process_t *send_process, process_t *receive_process, kobj_handle_t handles[3]) {
    for(int i = 0; i < 3; i++) {
-      kobj_handle_t h = get_process_stdio(send_process, i);
-      if(h < 0) continue;
+      if(handles[i] == STDIO_DEFAULT) continue; // lazy allocate
+      kobj_handle_t h = handles[i] == STDIO_INHERIT ? i : handles[i];
+      if(h < 0) return false;
+      if(h < 3) h = get_process_stdio(send_process, h);
+      if(h < 0) return false;
       h = process_copy_kobj(send_process, receive_process, h, KOBJ_RIGHT_SAME);
       if(h < 0) return false;
       receive_process->stdio[i] = h;

@@ -4,6 +4,7 @@
 #include "font.h"
 #include "memory.h"
 #include "windowmgr.h"
+#include "lib/maths.h"
 
 font_t default_font;
 
@@ -36,10 +37,16 @@ font_t *getFont() {
    return &default_font;
 }
 
+static inline int clamp_padding(font_t *font, int padding) {
+   int r = max(-font->width + 2, padding);
+   return max(-font->height + 2, r);
+}
+
 void font_load(fontfile_t *file) {
    default_font.width = file->width;
    default_font.height = file->height;
    default_font.reversed = (bool)file->reversed;
+   default_font.padding = clamp_padding(&default_font, default_font.padding);
    uint8_t *chars = (uint8_t*)&(file->chars);
 
    // clear existing pointers
@@ -58,7 +65,7 @@ void font_load(fontfile_t *file) {
 void font_init() {
    font_load((fontfile_t*)(&font7));
    default_font.padding = 1;
-   default_font.padding_y = 3;
+   default_font.padding_y = 2;
 }
 
 int font_width(int len) {
@@ -67,4 +74,8 @@ int font_width(int len) {
 
 int font_str_width(char *str) {
    return strlen(str)*(getFont()->width+getFont()->padding)-getFont()->padding;
+}
+
+void set_font_padding(int padding) {
+   default_font.padding = clamp_padding(&default_font, padding);
 }

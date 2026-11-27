@@ -5,6 +5,7 @@
 #include "shared.h"
 #include "fs.h"
 #include "msg.h"
+#include "timer.h"
 
 static uint32_t kobj_uid_counter = 1;
 static uint32_t kobj_ref_uid_counter = 1;
@@ -76,6 +77,13 @@ const kobj_t kobjs[KOBJ_NONE+1] = {
       .connect_func = NULL,
       .map_func = NULL,
       .default_rights = KOBJ_RIGHT_READ|KOBJ_RIGHT_CONTROL
+   },
+   [KOBJ_TIMER] = {
+      .type = KOBJ_TIMER,
+      .stop_func = &timer_stop,
+      .free_func = &timer_free_inst,
+      .control_func = NULL, // todo
+      .default_rights = KOBJ_RIGHT_READ//|KOBJ_RIGHT_CONTROL|KOBJ_RIGHT_DUPLICATE|KOBJ_RIGHT_TRANSFER
    }
 };
 

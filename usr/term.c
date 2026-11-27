@@ -468,8 +468,8 @@ void term_pipe(char *arg1, char *arg2) {
    bool arg1_args = strchr(arg1, ' ') != NULL;
    bool arg2_args = strchr(arg2, ' ') != NULL;
 
-   char **args1 = (char**)malloc(sizeof(char*) * 10);
-   char **args2 = (char**)malloc(sizeof(char*) * 10);
+   char *args1[10];
+   char *args2[10];
    int argc1 = 1;
    int argc2 = 1;
    char path[256];
@@ -483,9 +483,7 @@ void term_pipe(char *arg1, char *arg2) {
    } else {
       get_abs_path(path1, arg1);
    }
-
-   args1[0] = (char*)malloc(strlen(path1) + 1);
-   strcpy(args1[0], path1);
+   args1[0] = path1;
 
    if(arg2_args) {
       strsplit(path, arg2, arg2, ' ');
@@ -494,59 +492,59 @@ void term_pipe(char *arg1, char *arg2) {
    } else {
       get_abs_path(path2, arg2);
    }
+   args2[0] = path2;
 
-   args2[0] = (char*)malloc(strlen(path2) + 1);
-   strcpy(args2[0], path2);
-
+   // create pipe
    int fds[2];
-   pipe(&fds[0], &fds[1]);  // create pipe first
+   pipe(&fds[0], &fds[1]);
 
-   int saved_stdout = dup(1);
-   dup2(fds[1], 1); // redirect stdout to pipe write end
-   handle_t h1;
-   int prog1_id = launch_task(path1, argc1, args1, true, true, &h1);
-   for(int i = 0; i < argc1; i++) free(args1[i]);
-   free(args1);
-   if(prog1_id < 0) {
+   uint32_t flags = LAUNCH_NO_WINDOW|LAUNCH_PAUSED|LAUNCH_HANDLE|LAUNCH_INHERIT_CWD;
+
+   // launch task 1
+   handle_t file1_h = open(path1, FS_FLAG_READONLY);
+   if(file1_h < 0) {
       printf("Failed to launch %s\n", path1);
-      for(int i = 0; i < argc2; i++) free(args2[i]);
-      free(args2);
+      close(fds[0]);
+      close(fds[1]);
       return;
    }
-   // restore stdout if exists, otherwise close fd 1 created by dup2 so child doesn't inherit it
-   if(saved_stdout >= 0) {
-      dup2(saved_stdout, 1);
-      close(saved_stdout);
-   } else {
-      close(1);
+   api_launch_info_t info1 = {.h = file1_h, .argc = argc1, .args = args1, .flags = flags, .handle_count = 0, .stdio_handles = {STDIO_INHERIT, fds[1], STDIO_INHERIT}};
+   handle_t prog1_h;
+   int prog1_id = launch_task_obj(info1, &prog1_h);
+   close(file1_h);
+   if(prog1_id < 0) {
+      printf("Failed to launch %s\n", path1);
+      close(fds[0]);
+      close(fds[1]);
+      return;
    }
    close(fds[1]); // parent no longer needs write end, child has its own copy
 
-   int saved_stdin = dup(0);
-   dup2(fds[0], 0); // redirect stdin to pipe read end
-   handle_t h2;
-   int prog2_id = launch_task(path2, argc2, args2, true, true, &h2);
-   for(int i = 0; i < argc2; i++) free(args2[i]);
-   free(args2);
-   if(prog2_id < 0) {
+   // launch task 2
+   handle_t file2_h = open(path2, FS_FLAG_READONLY);
+   if(file2_h < 0) {
       printf("Failed to launch %s\n", path2);
-      end_task(prog1_id, h1);
-      hrelease(h1);
+      close(fds[0]);
+      end_task(prog1_id, prog1_h);
+      hrelease(prog1_h);
       return;
    }
-   // restore stdin
-   if(saved_stdin >= 0) {
-      dup2(saved_stdin, 0);
-      close(saved_stdin);
-   } else {
-      close(0);
-   }
+   api_launch_info_t info2 = {.h = file2_h, .argc = argc2, .args = args2, .flags = flags, .handle_count = 0, .stdio_handles = {fds[0], STDIO_INHERIT, STDIO_INHERIT}};
+   handle_t prog2_h;
+   int prog2_id = launch_task_obj(info2, &prog2_h);
+   close(file2_h);
    close(fds[0]);
+   if(prog2_id < 0) {
+      printf("Failed to launch %s\n", path2);
+      end_task(prog1_id, prog1_h);
+      hrelease(prog1_h);
+      return;
+   }
 
-   unpause_task(prog1_id, h1);
-   unpause_task(prog2_id, h2);
-   hrelease(h1);
-   hrelease(h2);
+   unpause_task(prog1_id, prog1_h);
+   unpause_task(prog2_id, prog2_h);
+   hrelease(prog1_h);
+   hrelease(prog2_h);
 }
 
 void checkcmd(char *buffer) {

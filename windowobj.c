@@ -21,7 +21,6 @@ void windowobj_init(windowobj_t *windowobj, surface_t *window_surface) {
    windowobj->width = 50;
    windowobj->height = 14;
    windowobj->text = NULL;
-   windowobj->textpadding = getFont()->padding;
    windowobj->hovering = false;
    windowobj->clicked = false;
    windowobj->disabled = false;
@@ -32,8 +31,8 @@ void windowobj_init(windowobj_t *windowobj, surface_t *window_surface) {
    windowobj->texthalign = true;
    windowobj->underline = false;
    windowobj->cursor_textpos = 0;
-   windowobj->cursorx = windowobj->textpadding + 1;
-   windowobj->cursory = windowobj->textpadding + 1;
+   windowobj->cursorx = getFont()->padding + 1;
+   windowobj->cursory = getFont()->padding + 1;
    windowobj->menuitem_count = 0;
    windowobj->menuitems = NULL;
    windowobj->menuhovered = -1;
@@ -62,11 +61,11 @@ void windowobj_drawstr(windowobj_t *wo, uint16_t colour) {
 
    if(wo->text == NULL) return;
 
-   int x = wo->textpadding + 1;
-   int y = wo->textpadding + 1;
+   int x = getFont()->padding + 1;
+   int y = getFont()->padding + 1;
 
    if(wo->textvalign)
-      y = (wo->height - (getFont()->height + wo->textpadding))/2+1;
+      y = (wo->height - (getFont()->height + getFont()->padding))/2+1;
    if(wo->texthalign) {
       // get length
       x = (wo->width - font_width(strlen(wo->text)))/2;
@@ -81,8 +80,8 @@ void windowobj_drawstr(windowobj_t *wo, uint16_t colour) {
    for(int i = 0; i < strlen(wo->text); i++) {
       char c = wo->text[i];
       if(c == '\n') {
-         y += wo->textpadding + getFont()->height;
-         x = wo->textpadding + 1;
+         y += getFont()->padding + getFont()->height;
+         x = getFont()->padding + 1;
       } else if(c == '\t') {
          // draw 4 spaces
          for(int s = 0; s < 4; s++) {
@@ -91,12 +90,12 @@ void windowobj_drawstr(windowobj_t *wo, uint16_t colour) {
                if(wo->underline)
                   draw_line(wo->window_surface, colour, wo->x + x - getFont()->padding/2, wo->y + y + getFont()->height + 2, false, getFont()->width+getFont()->padding);
             }
-            x += wo->textpadding + getFont()->width;
+            x += getFont()->padding + getFont()->width;
 
             // wrapping
-            if(x + wo->textpadding + getFont()->width > wo->width) {
-               y += wo->textpadding + getFont()->height;
-               x = wo->textpadding + 1;
+            if(x + getFont()->padding + getFont()->width > wo->width) {
+               y += getFont()->padding + getFont()->height;
+               x = getFont()->padding + 1;
             }
          }
       } else {
@@ -105,12 +104,12 @@ void windowobj_drawstr(windowobj_t *wo, uint16_t colour) {
             if(wo->underline)
                   draw_line(wo->window_surface, colour, wo->x + x - getFont()->padding/2, wo->y + y + getFont()->height + 2, false, getFont()->width+getFont()->padding);
          }
-         x += wo->textpadding + getFont()->width;
+         x += getFont()->padding + getFont()->width;
 
          // wrapping
-         if(x + wo->textpadding + getFont()->width > wo->width) {
-            y += wo->textpadding + getFont()->height;
-            x = wo->textpadding + 1;
+         if(x + getFont()->padding + getFont()->width > wo->width) {
+            y += getFont()->padding + getFont()->height;
+            x = getFont()->padding + 1;
          }
       }
 
@@ -282,7 +281,7 @@ void windowobj_draw(void *windowobj) {
          border = 0;
       } else if(wo->hovering) {
          bg = wo->colour_bg_hover;
-         border = wo->colour_border_hover;;
+         border = wo->colour_border_hover;
          text = rgb16(40, 40, 40);
       }
 
@@ -453,16 +452,16 @@ void windowobj_move_cursor_vertical(windowobj_t *wo, int direction) {
    int line_count = 1;
    line_starts[0] = 0;
     
-   int x = wo->textpadding + 1;
+   int x = getFont()->padding + 1;
    for(int i = 0; i < wo->textpos; i++) {
       if(wo->text[i] == '\n') {
          line_starts[line_count++] = i + 1;
-         x = wo->textpadding + 1;
+         x = getFont()->padding + 1;
       } else {
-         x += wo->textpadding + getFont()->width;
-         if(x + wo->textpadding + getFont()->width > wo->width) {
+         x += getFont()->padding + getFont()->width;
+         if(x + getFont()->padding + getFont()->width > wo->width) {
             line_starts[line_count++] = i + 1;
-            x = wo->textpadding + 1;
+            x = getFont()->padding + 1;
          }
       }
    }
@@ -587,17 +586,17 @@ void windowobj_keydown(void *windowobj, uint16_t c) {
    if(c == '\n') {
       // cover current cursor
       draw_rect(wo->window_surface, 0xFFFF, wo->x + wo->cursorx + offsetX, wo->y + wo->cursory + offsetY, getFont()->width, 2);
-      wo->cursory += getFont()->height + wo->textpadding;
-      wo->cursorx = wo->textpadding + 1;
+      wo->cursory += getFont()->height + getFont()->padding;
+      wo->cursorx = getFont()->padding + 1;
       wo->cursor_textpos++;
    } else {
       draw_rect(wo->window_surface, rgb16(255, 255, 255), wo->x + wo->cursorx + offsetX, wo->y + wo->cursory - getFont()->height + 2 + offsetY, getFont()->width, getFont()->height);
       draw_char(wo->window_surface, c, 0, wo->x + wo->cursorx + offsetX, wo->y + wo->cursory - getFont()->height + 2 + offsetY);
-      wo->cursorx += getFont()->width + wo->textpadding;
+      wo->cursorx += getFont()->width + getFont()->padding;
       wo->cursor_textpos++;
-      if(wo->cursorx + getFont()->width + wo->textpadding > wo->width) {
-         wo->cursory += getFont()->height + wo->textpadding;
-         wo->cursorx = wo->textpadding + 1;
+      if(wo->cursorx + getFont()->width + getFont()->padding > wo->width) {
+         wo->cursory += getFont()->height + getFont()->padding;
+         wo->cursorx = getFont()->padding + 1;
       }
    }
 

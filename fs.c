@@ -31,6 +31,30 @@ uint8_t *fs_read_file_kernel(char *path, int *size) {
    return content;
 }
 
+uint8_t *fs_read_handle_kernel(process_t *process, handle_t file_h, int *fsize, char *path_out) {
+   kobj_ref_t *ref = process_get_kobj_type(process, file_h, KOBJ_FILE);
+   if(!ref || !(ref->rights & KOBJ_RIGHT_READ))
+      return NULL;
+
+   kobj_inst_t *inst = ref->inst;
+   kobj_add_ref(inst); // fat can yield
+   kmutex_lock(&fs_mutex);
+
+   uint8_t *content = NULL;
+   fs_file_t *file = inst->data;
+   if(file->type == FS_TYPE_FILE && file->data) {
+      content = fat_read_file(file->data->first_cluster, file->data->file_size);
+      if(content) {
+         *fsize = file->data->file_size;
+         strcpy(path_out, file->path);
+      }
+   }
+
+   kmutex_unlock(&fs_mutex);
+   kobj_release_ref(inst);
+   return content;
+}
+
 static bool fs_is_term_path(char *path) {
    return strequ(path, "/dev/stdin") || strequ(path, "/dev/stdout") || strequ(path, "/dev/stderr");
 }
@@ -39,7 +63,7 @@ static void fs_open_term(process_t *process, fs_file_t *file) {
    file->type = FS_TYPE_TERM;
    file->window_index = process->window;
    file->window_uid = process->window >= 0 ? getWindow(process->window)->uid : 0;
-   if(strequ(file->filename, "/dev/stdin"))
+   if(strequ(file->path, "/dev/stdin"))
       file->flags = FS_FLAG_READONLY;
    else
       file->flags = FS_FLAG_WRITEONLY;
@@ -50,11 +74,11 @@ static bool fs_open_locked(fs_file_t *file);
 static bool fs_new_locked(fs_file_t *file) {
    // assumes path already verified
    fat_dir_t entry;
-   if(fat_parse_path(file->filename, true, &entry)) {
-      debug_printf("FS: file %s already exists\n", file->filename);
+   if(fat_parse_path(file->path, true, &entry)) {
+      debug_printf("FS: file %s already exists\n", file->path);
       return false;
    }
-   if(!fat_new_file(file->filename))
+   if(!fat_new_file(file->path))
       return false;
 
    file->flags &= ~FS_FLAG_CREATE;
@@ -68,9 +92,9 @@ static bool fs_open_locked(fs_file_t *file) {
    // assumes lock already claimed & path is validated
 
    fat_dir_t entry;
-   if(!fat_parse_path(file->filename, true, &entry)) {
+   if(!fat_parse_path(file->path, true, &entry)) {
       if(file->flags & FS_FLAG_CREATE) {
-         debug_printf("FS: creating new file %s\n", file->filename);
+         debug_printf("FS: creating new file %s\n", file->path);
          return fs_new_locked(file);
       } else {
          return false;
@@ -90,8 +114,8 @@ static bool fs_open_locked(fs_file_t *file) {
 
    // truncate at open
    if(file->type == FS_TYPE_FILE && (file->flags & FS_FLAG_TRUNCATE) && !(file->flags & FS_FLAG_READONLY) && data->file_size > 0) {
-      if(fat_resize_file(file->filename, 0) < 0) {
-         debug_printf("FS: failed to truncate %s\n", file->filename);
+      if(fat_resize_file(file->path, 0) < 0) {
+         debug_printf("FS: failed to truncate %s\n", file->path);
          kfree(file->data);
          file->data = NULL;
          return false;
@@ -111,7 +135,7 @@ static fs_file_t *fs_file_alloc(char *path, int flags) {
    file->pipe = NULL;
    file->current_pos = 0;
    file->flags = flags;
-   strcpy(file->filename, path);
+   strcpy(file->path, path);
    return file;
 }
 
@@ -357,7 +381,7 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
    if(file->type == FS_TYPE_FILE) {
       // write to file
       if(file->flags & FS_FLAG_READONLY) {
-         debug_printf("FS: fs_write failed as %s was opened read only\n", file->filename);
+         debug_printf("FS: fs_write failed as %s was opened read only\n", file->path);
          return FS_ERROR;
       }
       kmutex_lock(&fs_mutex);
@@ -365,7 +389,7 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
       if(file->flags & FS_FLAG_APPEND)
          pos = file->data->file_size;
 
-      int written = fat_write_file_at(file->filename, buffer, pos, size, task);
+      int written = fat_write_file_at(file->path, buffer, pos, size, task);
       if(written > 0) {
          file->current_pos = pos + written;
          if(file->current_pos > file->data->file_size)
@@ -374,7 +398,7 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
       kmutex_unlock(&fs_mutex);
 
       if(written < 0) {
-         debug_printf("FS: error writing to file %s\n", file->filename);
+         debug_printf("FS: error writing to file %s\n", file->path);
          return FS_ERROR;
       }
       return written;
@@ -403,11 +427,11 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
    }
 
    if(file->type == FS_TYPE_DIR) {
-      debug_printf("FS: cannot write to directory %s\n", file->filename);
+      debug_printf("FS: cannot write to directory %s\n", file->path);
       return FS_ERROR;
    }
 
-   debug_printf("FS: invalid file type for writing %s\n", file->filename);
+   debug_printf("FS: invalid file type for writing %s\n", file->path);
    return FS_ERROR;
 }
 
@@ -453,7 +477,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
       }
 
       if(file->flags & FS_FLAG_WRITEONLY) {
-         debug_printf("FS: cannot read from write-only file %s\n", file->filename);
+         debug_printf("FS: cannot read from write-only file %s\n", file->path);
          return FS_ERROR;
       }
       // note: only one task can read from a windows stdin at a time as these get overwritten
@@ -465,7 +489,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
    }
 
    if(file->type == FS_TYPE_DIR) {
-      debug_printf("FS: cannot read from directory %s\n", file->filename);
+      debug_printf("FS: cannot read from directory %s\n", file->path);
       return FS_ERROR;
    }
 
@@ -495,7 +519,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
 
    if(file->type == FS_TYPE_FILE) {
       if(file->flags & FS_FLAG_WRITEONLY) {
-         debug_printf("FS: cannot read from write-only file %s\n", file->filename);
+         debug_printf("FS: cannot read from write-only file %s\n", file->path);
          kmutex_unlock(&fs_mutex);
          return FS_ERROR;
       }
@@ -504,7 +528,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
          return FS_EOF;
       }
    } else {
-      debug_printf("FS: cannot read from directory %s\n", file->filename);
+      debug_printf("FS: cannot read from directory %s\n", file->path);
       kmutex_unlock(&fs_mutex);
       return FS_ERROR;
    }
@@ -523,7 +547,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
    if(read >= 0) {
       file->current_pos += read;
    } else {
-      debug_printf("FS: reading %s failed\n", file->filename);
+      debug_printf("FS: reading %s failed\n", file->path);
       r = FS_ERROR;
    }
    
@@ -533,7 +557,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
 
 int fs_truncate(fs_file_t *file, int size) {
    if(file->type != FS_TYPE_FILE) {
-      debug_printf("FS: cannot truncate non-file %s\n", file->filename);
+      debug_printf("FS: cannot truncate non-file %s\n", file->path);
       return FS_ERROR;
    }
    if(size < 0 || (uint32_t)size > fat_max_file_size()) {
@@ -541,12 +565,12 @@ int fs_truncate(fs_file_t *file, int size) {
       return FS_ERROR;
    }
    if(file->flags & FS_FLAG_READONLY) {
-      debug_printf("FS: cannot truncate read only file %s\n", file->filename);
+      debug_printf("FS: cannot truncate read only file %s\n", file->path);
       return FS_ERROR;
    }
    kmutex_lock(&fs_mutex);
-   if(fat_resize_file(file->filename, (uint32_t)size) < 0) {
-      debug_printf("FS: failed to truncate %s\n", file->filename);
+   if(fat_resize_file(file->path, (uint32_t)size) < 0) {
+      debug_printf("FS: failed to truncate %s\n", file->path);
       kmutex_unlock(&fs_mutex);
       return FS_ERROR;
    }
@@ -604,7 +628,7 @@ int fs_filesize_path(char *path) {
 
 int fs_seek(fs_file_t *file, int offset, int type) {
    if(file->type != FS_TYPE_FILE || !file->data) {
-      debug_printf("FS: cannot seek on non-file %s\n", file->filename);
+      debug_printf("FS: cannot seek on non-file %s\n", file->path);
       return -1;
    }
 

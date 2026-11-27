@@ -312,8 +312,7 @@ static inline void queue_event(void *callback, int delta, void *msg) {
    );
 }
 
-static inline int launch_task(char *path, int argc, char **args, bool copy, bool paused, handle_t *h) {
-   api_launch_task_t info = {.path = path, .argc = argc, .args = args, .copy = copy, .paused = paused, .handle = h != NULL};
+static inline int launch_task_obj(api_launch_info_t info, handle_t *h) {
    int id;
    handle_t out_h;
    asm volatile (
@@ -559,6 +558,19 @@ static inline bool rename(char *path, char *newname) {
    );
    return (bool)success;
 }
+
+static inline int launch_task(char *path, int argc, char **args, bool copy, bool paused, handle_t *h) {
+   handle_t file_h = open(path, FS_FLAG_READONLY);
+   if(file_h < 0) return -1;
+   uint32_t flags =  (paused ? LAUNCH_PAUSED : 0) | (h ? LAUNCH_HANDLE : 0) | (copy ? LAUNCH_INHERIT_CWD|LAUNCH_NO_WINDOW : 0);
+   api_launch_info_t info = {.h = file_h, .argc = argc, .args = args, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT};
+   for(int i = 0; copy && i < 3; i++)
+      info.stdio_handles[i] = STDIO_INHERIT;
+   int t = launch_task_obj(info, h);
+   close(file_h);
+   return t;
+}
+
 
 static inline void *sbrk(uint32_t increment) {
    uint32_t addr;
@@ -813,16 +825,6 @@ static inline bool hinfo(handle_t h, kobj_type_t *type, uint32_t *rights) {
    return true;
 }
 
-static inline void dup2(int oldfd, int newfd) {
-   asm volatile(
-      "int $0x30"
-      :: "a" (API_DUP2),
-      "b" (oldfd),
-      "c" (newfd)
-      : "cc", "memory"
-   );
-}
-
 static inline uint32_t get_time() {
    uint32_t time;
    asm volatile(
@@ -855,7 +857,6 @@ static inline void futex_wake(void *addr) {
       : "cc", "memory"
    );
 }
-
 
 static inline handle_t shared_create(int size) {
    handle_t h;
@@ -953,6 +954,18 @@ static inline handle_t dma(uint32_t size, uint32_t *paddr) {
    );
 
    *paddr = p;
+   return h;
+}
+
+static inline handle_t timer_create(handle_t port_h, int delta, bool repeat) {
+   handle_t h;
+   asm volatile(
+      "int $0x30"
+      : "=b" (h)
+      : "a" (API_TIMER_CREATE),
+      "b" (port_h), "c" (delta), "d" (repeat)
+      : "cc", "memory"
+   );
    return h;
 }
 

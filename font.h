@@ -35,5 +35,6 @@ void font_init();
 void font_load(fontfile_t *file);
 int font_width(int len);
 int font_str_width(char *str);
+void set_font_padding(int padding);
 
 #endif

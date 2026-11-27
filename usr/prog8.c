@@ -108,9 +108,17 @@ void _start(int argc, char **args) {
    if(r < 0)
       exit(1);
 
+   // launch child
+   char *cpath = "/sys/prog8.elf";
    char *cargs[1] = { "child" };
+   uint32_t flags = LAUNCH_PAUSED|LAUNCH_HANDLE;
    handle_t h;
-   int task = launch_task("/sys/prog8.elf", 1, cargs, false, true, &h);
+   handle_t file_h = open(cpath, FS_FLAG_READONLY);
+   if(file_h < 0)
+      exit(1);
+   api_launch_info_t info = {.h = file_h, .argc = 1, .args = cargs, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT};
+   int task = launch_task_obj(info, &h);
+   close(file_h);
    unpause_task(task, h);
    hrelease(h);
 

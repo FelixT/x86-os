@@ -128,59 +128,16 @@ static int elf_load(uint8_t *prog, uint32_t size) {
    return task_index;
 }
 
-bool elf_run(registers_t *regs, uint8_t *prog, uint32_t size, int argc, char **args, bool focus) {
-   int task_index = elf_load(prog, size);
-   if(task_index < 0) return false;
-
-   if(!launch_task(task_index, regs, focus)) {
-      debug_printf("elf_run: launch failed\n");
-      task_discard_entry(task_index);
-      return false;
-   }
-   process_t *process = gettasks()[task_index].process;
-
-   // push args
-   regs->useresp -= 4;
-   ((uint32_t*)regs->useresp)[0] = (uint32_t)args;
-   regs->useresp -= 4;
-   ((uint32_t*)regs->useresp)[0] = argc;
-   regs->useresp -= 4;
-   ((uint32_t*)regs->useresp)[0] = process->vmem_start;
-   
-   process->launch_args = args;
-   process->launch_argc = argc;
-   return true;
-}
-
-// like elf_run but doesn't switch to new task. task is not enabled
-int elf_setup(uint8_t *prog, uint32_t size, int argc, char **args, bool focus, bool minimised) {
+// doesn't switch to new task. task is not enabled
+int elf_setup(uint8_t *prog, uint32_t size) {
    int task_index = elf_load(prog, size);
    if(task_index < 0) return -1;
 
-   task_state_t *task = &gettasks()[task_index];
-   uint32_t vmem_start = task->process->vmem_start;
-
-   if(!setup_task_init(task_index, focus, minimised)) {
+   if(!setup_task_init(task_index)) {
       debug_printf("elf_setup: task setup failed\n");
       task_discard_entry(task_index);
       return -1;
    }
-
-   // switch to tasks page dir to push args to stack
-   page_dir_entry_t *saved_dir = page_get_current();
-   swap_pagedir(task->process->page_dir);
-
-   task->registers.useresp -= 4;
-   ((uint32_t*)task->registers.useresp)[0] = (uint32_t)args;
-   task->registers.useresp -= 4;
-   ((uint32_t*)task->registers.useresp)[0] = argc;
-   task->registers.useresp -= 4;
-   ((uint32_t*)task->registers.useresp)[0] = vmem_start;
-
-   task->process->launch_args = args;
-   task->process->launch_argc = argc;
-
-   swap_pagedir(saved_dir);
 
    return task_index;
 }

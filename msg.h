@@ -70,6 +70,7 @@ typedef struct msg_waiter_t {
 
 // a port represents a message queue
 typedef struct msg_port_t {
+   bool closed;
    char name[MSG_PORT_NAME_LEN];
    process_t *owner; // server process
    msg_channel_t *channels[MSG_MAX_CHANNELS];

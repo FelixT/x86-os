@@ -21,11 +21,12 @@ $GCC -c usr/lib/draw.c -O2 $FLAGS -o o/lib/drawusr.o
 
 bash usr/lib/ui/make.sh
 
+export STD_LIB="o/lib/stdio.o o/lib/stdlib.o o/lib/string.o"
 export UI_LIB="o/lib/stdio.o o/lib/stdlib.o o/lib/drawusr.o o/lib/string.o o/lib/wo.o o/lib/ui_mgr.o o/lib/ui_input.o o/lib/ui_label.o o/lib/ui_button.o o/lib/ui_canvas.o o/lib/ui_grid.o o/lib/ui_groupbox.o o/lib/ui_menu.o o/lib/ui_image.o o/lib/ui_checkbox.o o/lib/ui_textarea.o"
 export DIALOGS_LIB="$UI_LIB o/lib/dialogs.o o/lib/sort.o o/lib/map.o"
 
 # c progs
-$GCC $FLAGS usr/prog3.c -o o/prog3.elf 
+$GCC $FLAGS usr/prog3.c -o o/prog3.elf $STD_LIB
 $GCC $FLAGS usr/prog4.c -o o/prog4.elf $DIALOGS_LIB
 $GCC $FLAGS usr/files.c -o o/files.elf $DIALOGS_LIB
 $GCC $FLAGS usr/bmpview.c -o o/bmpview.elf $DIALOGS_LIB

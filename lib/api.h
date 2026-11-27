@@ -13,7 +13,7 @@ typedef enum {
    API_YIELD,
    API_CONTROL_HANDLE,
    API_HANDLE_INFO,
-   API_RESERVED_2, // deprecated
+   API_TIMER_CREATE,
    API_RETURN_FRAMEBUFFER,
    API_RESERVED_3,
    API_REDRAW_WINDOW,
@@ -79,7 +79,7 @@ typedef enum {
    API_RMDIR,
    API_PIPE,
    API_UNPAUSE,
-   API_DUP2,
+   API_RESERVED_17,
    API_CLOSE,
    API_DUP_HANDLE,
    API_GET_TIME,
@@ -103,8 +103,8 @@ typedef enum {
    API_MSG_READ,
    API_WAIT_ON_RECEIVE,
    API_SNOOZE,
-   API_RESERVED_17,
    API_RESERVED_18,
+   API_RESERVED_19,
    API_MSG_CALL,
    API_MSG_RECEIVE,
    API_MSG_REPLY,
@@ -136,14 +136,41 @@ typedef struct api_task_t {
    char main_window_name[32];
 } api_task_t;
 
-typedef struct api_launch_task_t {
-   char *path;
+typedef int handle_t;
+
+typedef struct msg_handle_t {
+   handle_t handle;
+   uint32_t rights; // rights mask
+   uint32_t flags; // MSG_HANDLE_MOVE
+} msg_handle_t;
+
+#define STDIO_INHERIT -2 // copy from parent
+#define STDIO_DEFAULT -3 // default (lazy open new stdio handles)
+#define STDIO_ALL_INHERIT {STDIO_INHERIT, STDIO_INHERIT, STDIO_INHERIT} // copy all
+#define STDIO_ALL_DEFAULT {STDIO_DEFAULT, STDIO_DEFAULT, STDIO_DEFAULT}
+
+#define LAUNCH_PAUSED (1u << 1) // start paused
+#define LAUNCH_HANDLE (1u << 2) // return handle
+#define LAUNCH_NO_WINDOW (1u << 3)
+#define LAUNCH_INHERIT_CWD (1u << 4) // copy working directory from parent
+
+typedef struct api_launch_info_t {
+   handle_t h; // file handle to read the program from
    int argc;
    char **args;
-   bool copy; // copy environment of current task (use same wd & copy handles)
-   bool paused; // start paused
-   bool handle; // return handle
-} api_launch_task_t;
+   uint32_t flags;
+   handle_t stdio_handles[3];
+   msg_handle_t *launch_handles;
+   int handle_count;
+} api_launch_info_t;
+
+// passed to _start
+typedef struct task_start_t {
+   int argc;
+   char **args;
+   int handle_count;
+   handle_t *handles;
+} task_start_t;
 
 typedef enum {
    SETTING_WIN_BGCOLOUR,
@@ -179,6 +206,10 @@ typedef enum {
 // msg per handle flags
 #define MSG_HANDLE_MOVE (1u<<0) // releases senders handle on success
 
+// signals - hardcoded bits (for now)
+#define MSG_SIGNAL_TIMER (1u << 1)
+//#define MSG_SIGNAL_IRQ (1u << 2)
+
 typedef enum {
    MSG_READ_EMPTY = 0,
    MSG_ERR_NO_PRIVILEGE = -1,
@@ -213,14 +244,6 @@ typedef enum {
    MSG_ERR_INVALID_CALLID = -30,
    MSG_ERR_CHANNEL_BUSY = -31
 } msg_err_t;
-
-typedef int handle_t;
-
-typedef struct msg_handle_t {
-   handle_t handle;
-   uint32_t rights; // rights mask
-   uint32_t flags; // MSG_HANDLE_MOVE
-} msg_handle_t;
 
 typedef struct msg_send_t {
    void *buffer;
@@ -287,6 +310,7 @@ typedef enum {
    KOBJ_PORT, // msg port
    KOBJ_CHANNEL_CONN, // msg channel connection
    KOBJ_PROCESS, // allows handles to processes
+   KOBJ_TIMER,
    KOBJ_NONE // must be at end
 } kobj_type_t;
 

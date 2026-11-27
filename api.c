@@ -16,6 +16,7 @@
 #include "pci.h"
 #include "msg.h"
 #include "dma.h"
+#include "timer.h"
 
 static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_WRITE_STRING] = &api_write_string,
@@ -23,6 +24,7 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_YIELD] = &api_yield,
    [API_CONTROL_HANDLE] = &api_control_handle,
    [API_HANDLE_INFO] = &api_handle_info,
+   [API_TIMER_CREATE] = &api_timer_create,
    [API_RETURN_FRAMEBUFFER] = &api_return_framebuffer,
    [API_REDRAW_WINDOW] = &api_redraw_window,
    [API_END_TASK] = &api_end_task,
@@ -74,7 +76,6 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_RMDIR] = &api_rmdir,
    [API_PIPE] = &api_pipe,
    [API_UNPAUSE] = &api_unpause,
-   [API_DUP2] = &api_dup2,
    [API_CLOSE] = &api_close,
    [API_DUP_HANDLE] = &api_dup_handle,
    [API_GET_TIME] = &api_get_time,
@@ -434,36 +435,45 @@ void api_queue_event(registers_t *regs) {
 }
 
 #define API_LAUNCH_MAX_ARGS 32
+#define API_LAUNCH_MAX_HANDLES 32
 void api_launch_task(registers_t *regs) {
-   // IN: ebx = api_launch_task_t launch info
+   // IN: ebx = api_launch_info_t launch info
    // OUT: ebx = pid (-1 for failure)
    // OUT: ecx - handle
-   api_launch_task_t *user_info = (api_launch_task_t*)regs->ebx;
+   api_launch_info_t *user_info = (api_launch_info_t*)regs->ebx;
    regs->ebx = -1;
    regs->ecx = -1;
 
-   if(!api_validate_mem(user_info, sizeof(api_launch_task_t), false)) {
+   if(!api_validate_mem(user_info, sizeof(api_launch_info_t), false)) {
       debug_printf("api_launch_task: invalid info\n");
       return;
    }
 
-   api_launch_task_t info_copy; // copy: task_setup_elf may yield
-   memcpy(&info_copy, user_info, sizeof(api_launch_task_t));
-   api_launch_task_t *info = &info_copy;
+   api_launch_info_t info_copy; // copy: task_setup_elf may yield
+   memcpy(&info_copy, user_info, sizeof(api_launch_info_t));
+   api_launch_info_t *info = &info_copy;
 
-   if(info->argc > API_LAUNCH_MAX_ARGS) {
+   if(info->handle_count < 0 || info->handle_count > API_LAUNCH_MAX_HANDLES) {
+      debug_printf("api_launch_task: max %u handles\n", API_LAUNCH_MAX_HANDLES);
+      return;
+   }
+
+   int handles_sz = sizeof(msg_handle_t) * info->handle_count;
+   if(!api_validate_mem(info->launch_handles, handles_sz, false)) {
+      debug_printf("api_launch_task: invalid handles\n");
+      return;
+   }
+
+   if(info->argc < 0 || info->argc > API_LAUNCH_MAX_ARGS) {
       debug_printf("api_launch_task: max %u args\n", API_LAUNCH_MAX_ARGS);
       return;
    }
 
-   if(api_validate_str(info->path, MAX_PATH) < 0) {
-      debug_printf("api_launch_task: invalid path\n");
-      return;
-   }
+   task_state_t *parenttask = get_current_task_state();
 
    // copy args
    char **copied_args = NULL;
-   if(info->argc > 0 && info->args != NULL) {
+   if(info->args != NULL) {
       if(!api_validate_mem(info->args, info->argc*sizeof(char*), false)) {
          debug_printf("api_launch_task: invalid args\n");
          return;
@@ -492,74 +502,97 @@ void api_launch_task(registers_t *regs) {
       }
       copied_args[info->argc] = NULL;
    }
-   // copy path
-   char pathbuf[256];
-   strcpy(pathbuf, info->path);
 
-   int calling_task = get_current_task();
-   task_state_t *parenttask = &gettasks()[calling_task];
-   int oldwindow = getSelectedWindowIndex();
-   uint32_t oldwindow_uid = oldwindow>=0 ? getWindow(oldwindow)->uid : 0;
-
-   // set up the new task without switching context
-   int new_task = tasks_setup_elf(pathbuf, info->argc, copied_args, !info->copy, false);
-   if(new_task < 0) {
-      free_launch_args(copied_args, info->argc);
-      debug_printf("api_launch_task failed\n");
+   // copy handles
+   msg_handle_t *copied_handles = handles_sz > 0 ? kmalloc(handles_sz) : NULL;
+   if(copied_handles)
+      memcpy(copied_handles, info->launch_handles, handles_sz);
+   else if(handles_sz > 0) {
+      free_launch_args(copied_args, info->argc); // kmalloc failed
       return;
    }
 
-   task_state_t *task = &gettasks()[new_task];
-
-   if(info->copy) {
-      bool stdio_copied = process_copy_stdio(parenttask->process, task->process);
-      strcpy(task->process->working_dir, parenttask->process->working_dir);
-      int child_win = task->process->window;
-      window_close(child_win, false);
-      task->process->window = -1;
-      if(get_window_checked(oldwindow, oldwindow_uid)) // tasks_setup_elf can yield, so it may have closed
-         setSelectedWindowIndex(oldwindow);
-      if(!stdio_copied) {
-         debug_printf("api_launch_task: stdio handle(s) can't be transferred\n");
-         task_abort_setup(new_task); // free's args
-         gui_redrawall();
-         return;
-      }
+   // read file handle
+   int elf_size;
+   char elf_path[FS_MAX_FILENAME];
+   uint8_t *elf_content = fs_read_handle_kernel(parenttask->process, info->h, &elf_size, elf_path);
+   if(!elf_content) {
+      debug_printf("api_launch_task: failed to read handle\n");
+      free_launch_args(copied_args, info->argc);
+      if(copied_handles)
+         kfree(copied_handles);
+      return;
    }
 
-   if(info->handle) {
+   // set up the new task without switching context
+   int new_task = process_spawn_elf(elf_content, elf_size, info->argc, copied_args, info->handle_count, info->flags, true, false);
+   kfree(elf_content);
+   if(new_task < 0) {
+      debug_printf("api_launch_task failed\n");
+      free_launch_args(copied_args, info->argc);
+      if(copied_handles)
+         kfree(copied_handles);
+      return;
+   }
+
+   // created
+   task_state_t *task = &gettasks()[new_task];
+
+   // copy path
+   strcpy(task->process->exe_path, elf_path);
+
+   // copy stdio
+   if(!process_copy_stdio(parenttask->process, task->process, info->stdio_handles)) {
+      debug_printf("api_launch_task: failed to copy stdio handles\n");
+      task_abort_setup(new_task);
+      if(copied_handles)
+         kfree(copied_handles);
+      return;
+   }
+
+   // copy handles
+   for(int i = 0; i < info->handle_count; i++) {
+      // raw handles, matching msgs
+      handle_t h = process_copy_kobj(parenttask->process, task->process, copied_handles[i].handle, copied_handles[i].rights);
+      if(h < 0) {
+         debug_printf("api_launch_task: failed to copy handle %u (%i)\n", h, i);
+         task_abort_setup(new_task);
+         kfree(copied_handles);
+         return;
+      }
+      task->process->launch_handles[i] = h;
+   }
+
+   if(info->flags & LAUNCH_INHERIT_CWD)
+      strcpy(task->process->working_dir, parenttask->process->working_dir);
+
+   if(info->flags & LAUNCH_HANDLE) {
       // create handle
       handle_t h = create_process_handle(parenttask->process, task->process);
       if(h < 0) {
          debug_printf("api_launch_task: create handle failed\n");
          task_abort_setup(new_task);
+         if(copied_handles)
+            kfree(copied_handles);
          return;
       }
       regs->ecx = h;
    }
 
+   // launched successfully - close handles with move flag
+   for(int i = 0; i < info->handle_count; i++) {
+      if(copied_handles[i].flags & MSG_HANDLE_MOVE)
+         process_release_kobj(parenttask->process, copied_handles[i].handle);
+   }
+
    regs->ebx = new_task;
 
-   // map args to new task
-   if(info->argc > 0 && copied_args != NULL) {
-      for(int i = 0; i < info->argc; i++) {
-         if(copied_args[i] != NULL)
-            map(task->process->page_dir, (uint32_t)copied_args[i], (uint32_t)copied_args[i], 1, 1, 0);
-      }
-      map(task->process->page_dir, (uint32_t)copied_args, (uint32_t)copied_args, 1, 1, 0);
-   }
-
    task->enabled = true;
-   if(info->paused)
+   if(info->flags & LAUNCH_PAUSED)
       task_pause(task, PAUSE_LAUNCH);
-   else
-      task_resume(task);
-   if(info->paused) {
-      if(get_current_task() == new_task)
-         switch_task(regs, false); // yield
-   }
-   if(info->copy)
-      gui_redrawall();
+
+   if(copied_handles)
+      kfree(copied_handles);
 }
 
 void api_set_window_title(registers_t *regs) {
@@ -1212,7 +1245,8 @@ void api_set_setting(registers_t *regs) {
          gui_redrawall();
          break;
       case SETTING_SYS_FONT_PADDING:
-         getFont()->padding = (int)regs->ecx;
+         set_font_padding(regs->ecx);
+         gui_redrawall();
          break;
       case SETTING_THEME_GRADIENTSTYLE:
          settings->titlebar_gradientstyle = (int)regs->ecx;
@@ -1555,37 +1589,6 @@ void api_handle_info(registers_t *regs) {
    regs->ecx = ref->rights;
 }
 
-// duplicate file handle to specific stdio slot, closes existing
-void api_dup2(registers_t *regs) {
-   // IN: ebx - handle
-   // IN: ecx - new fd
-   // OUT: ebx - new fd / -1 on error
-   process_t *process = get_current_task_state()->process;
-   int old_fd = regs->ebx;
-   int new_fd = regs->ecx;
-   regs->ebx = -1;
-   kobj_handle_t h;
-   kobj_inst_t *inst = api_get_file_inst(old_fd, 0, &h);
-   fs_file_t *old_file = inst ? inst->data : NULL;
-   if(!old_file || !old_file->active) {
-      debug_printf("api_dup2: old fd inactive\n");
-      return;
-   }
-   if(new_fd < 0 || new_fd >= 3) {
-      debug_printf("api_dup2: invalid new fd\n");
-      return;
-   }
-   kobj_handle_t new_h = process_copy_kobj(process, process, h, KOBJ_RIGHT_SAME);
-   if(new_h < 0) {
-      debug_printf("api_dup2: copy failed\n");
-      return;
-   }
-   if(process->stdio[new_fd] >= 0)
-      process_release_kobj(process, process->stdio[new_fd]);
-   process->stdio[new_fd] = new_h;
-   regs->ebx = new_fd;
-}
-
 void api_close(registers_t *regs) {
    process_t *p = get_current_task_state()->process;
    int fd = regs->ebx;
@@ -1736,6 +1739,27 @@ void api_dma(registers_t *regs) {
    regs->ecx = paddr;
 }
 
+void api_timer_create(registers_t *regs) {
+   // IN: ebx - port handle
+   // IN: ecx - delta
+   // IN: edx - repeat
+   // OUT: ebx - handle, -1 on fail
+   handle_t port_h = regs->ebx;
+   int delta = regs->ecx;
+   bool repeat = regs->edx;
+   process_t *process = get_current_task_state()->process;
+
+   regs->ebx = -1;
+   
+   if(delta <= 0) return;
+
+   kobj_ref_t *ref = process_get_kobj_type(process, port_h, KOBJ_PORT);
+   if(!ref) return;
+   //if(!(ref->rights & KOBJ_RIGHT_CONTROL)) return;
+   kobj_handle_t h = timer_create(process, ref->inst, delta, repeat);
+   regs->ebx = h;
+}
+
 // hrelease
 void api_close_handle(registers_t *regs) {
    // IN: ebx - kobj_handle
@@ -1831,14 +1855,14 @@ void api_escalate(registers_t *regs) {
 }
 
 void api_create_port(registers_t *regs) {
-   // IN: ebx - name
+   // IN: ebx - name (broadcast) or NULL for private
    // IN: ecx - client reserves queue slot for response from server (no blocks)
    // OUT: ebx - status (0 for succes)
    // OUT: ecx - port handle, -1 on fail
    char *name = (char*)regs->ebx;
    bool client_reserves = regs->ecx;
    regs->ecx = -1;
-   if(api_validate_str(name, MSG_PORT_NAME_LEN) < 0) {
+   if(name && api_validate_str(name, MSG_PORT_NAME_LEN) < 0) {
       regs->ebx = MSG_ERR_INVALID_BUF;
       return;
    }

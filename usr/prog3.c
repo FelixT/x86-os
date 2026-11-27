@@ -1,30 +1,38 @@
 #include "prog.h"
+#include "lib/stdio.h"
 
-int delta = 10;
+int d = 10;
 
-void timer_callback() {
-    write_str("Subroutine hit\n");
-
-    queue_event(&timer_callback, delta, NULL);
-
-    delta += 10;
-
+void timer_callback(handle_t conn_h, uint32_t flags) {
+    (void)conn_h;
+    (void)flags;
+    printf("Subroutine hit %i\n", d);
+    redraw();
+    d += 10;
     end_subroutine();
 }
 
 void _start() {
     set_window_title("Prog3");
 
-    queue_event(&timer_callback, 50, NULL);
-    queue_event(&timer_callback, 100, NULL);
+    handle_t port_h;
+    int r = create_port(NULL, false, &port_h);
+    if(r < 0) {
+        printf("couldn't create port: %i\n", r);
+        exit(1);
+    }
+    handle_t timer_h = timer_create(port_h, 100, true);
+    if(timer_h < 0) {
+        printf("couldn't create timer\n");
+        exit(1);
+    }
 
     write_str("Test123\n");
-
+    override_msg(&timer_callback);
 
     // main program loop
-   while(1 == 1) {
-    asm volatile("nop");
-   }
+    while(true)
+        snooze();
    exit(0);
 
 }

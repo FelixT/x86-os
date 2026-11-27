@@ -174,22 +174,15 @@ void wm_launch_thread_main() {
       }
       if(!launch.elf) {
          // binary
-         tasks_launch_binary(NULL, launch.path);
+         tasks_launch_binary(launch.path);
       } else {
          // elf
-         int new_task = tasks_setup_elf(launch.path, launch.argc, launch.args, launch.focus, launch.minimised);
+         int new_task = tasks_launch_elf(launch.path, launch.argc, launch.args, launch.focus, launch.minimised);
          if(new_task < 0) {
             debug_printf("wm_launch %s failed\n", launch.path);
             free_launch_args(launch.args, launch.argc);
          } else {
             gettasks()[new_task].enabled = true;
-            // map args
-            if(launch.args) {
-               page_dir_entry_t *dir = gettasks()[new_task].process->page_dir;
-               map_size(dir, (uint32_t)launch.args, (uint32_t)launch.args, sizeof(char*)*(launch.argc+1), 1, 1, 0);
-               for(int i = 0; i < launch.argc; i++)
-                  map_size(dir, (uint32_t)launch.args[i], (uint32_t)launch.args[i], strlen(launch.args[i])+1, 1, 1, 0);
-            }
          }
       }
 
@@ -738,9 +731,10 @@ void window_draw_outline(gui_window_t *window, bool occlude) {
 
    // titlebar
 
-   int btnWidth = getFont()->width + getFont()->padding*4;
-   int closeX = window->x + window->width - (btnWidth + getFont()->padding*2);
-   int minimiseX = closeX - (btnWidth + getFont()->padding*2);
+   int font_padding = max(getFont()->padding, 1);
+   int btnWidth = getFont()->width + font_padding*4;
+   int closeX = window->x + window->width - (btnWidth + font_padding*2);
+   int minimiseX = closeX - (btnWidth + font_padding*2);
    int shadingWidth = minimiseX - window->x - 8;
 
    // centered text
@@ -788,8 +782,8 @@ void window_draw_outline(gui_window_t *window, bool occlude) {
    draw_unfilledrect(&surface, c2, minimiseX, window->y+3, btnWidth, TITLEBAR_HEIGHT - 6);
    draw_rect(&surface, window->active ? rgb16_lighten(c1, 80) : c1, closeX+1, window->y+4, btnWidth-2, TITLEBAR_HEIGHT - 8);
    draw_rect(&surface, window->active ? rgb16_lighten(c1, 80) : c1, minimiseX+1, window->y+4, btnWidth-2, TITLEBAR_HEIGHT - 8);
-   draw_char(&surface, 0, COLOUR_DARK_GREY, closeX+getFont()->padding*2, titleY);
-   draw_char(&surface, '_', COLOUR_DARK_GREY, minimiseX+getFont()->padding*2, titleY-1);
+   draw_char(&surface, 0, COLOUR_DARK_GREY, closeX+font_padding*2, titleY);
+   draw_char(&surface, '_', COLOUR_DARK_GREY, minimiseX+font_padding*2, titleY-1);
 
    draw_line(&surface, rgb16(170,170,170), window->x, window->y+TITLEBAR_HEIGHT-1, false, window->width);
 
@@ -1834,9 +1828,10 @@ bool clicked_on_window(int index, int x, int y) {
       int relX = x - window->x;
       int relY = y - window->y;
 
-      int btnWidth = getFont()->width + getFont()->padding*4;
-      int closeX = window->width - (btnWidth + getFont()->padding*2);
-      int minimiseX = closeX - (btnWidth + getFont()->padding*2);
+      int font_padding = max(getFont()->padding, 1);
+      int btnWidth = getFont()->width + font_padding*4;
+      int closeX = window->width - (btnWidth + font_padding*2);
+      int minimiseX = closeX - (btnWidth + font_padding*2);
 
       // close
       if(relY < TITLEBAR_HEIGHT

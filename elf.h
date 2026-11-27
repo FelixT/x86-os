@@ -41,7 +41,6 @@ typedef struct elf_prog_header_t {
 
 } __attribute__((packed)) elf_prog_header_t;
 
-bool elf_run(registers_t *regs, uint8_t *prog, uint32_t size, int argc, char **args, bool focus);
-int elf_setup(uint8_t *prog, uint32_t size, int argc, char **args, bool focus, bool minimised);
+int elf_setup(uint8_t *prog, uint32_t size);
 
 #endif

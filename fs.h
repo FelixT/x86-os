@@ -35,7 +35,7 @@ typedef struct {
 
 typedef struct fs_file_t {
     bool active;
-    char filename[FS_MAX_FILENAME];
+    char path[FS_MAX_FILENAME];
     int flags;
     uint8_t type;
     int window_index; // terminal window for terms
@@ -74,6 +74,7 @@ typedef struct {
 #define FS_WRITE_WAIT -3
 
 uint8_t *fs_read_file_kernel(char *path, int *size);
+uint8_t *fs_read_handle_kernel(process_t *process, handle_t file_h, int *fsize, char *path_out);
 
 kobj_handle_t fs_open(process_t *process, char *path, int flags);
 void fs_free(kobj_inst_t *inst);

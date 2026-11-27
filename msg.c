@@ -31,8 +31,8 @@ msg_port_t *find_port_by_name(char *name) {
    return NULL;
 }
 
-int create_port(process_t *process, char *name, bool client_reserves, kobj_handle_t *port_h) {
-   // ports have path-like namespace
+static int validate_port_name(process_t *process, char *name) {
+   // public ports have path-like namespace
    // process needs to be privliedged to register /sys/*
    if(strstartswith(name, "/sys/") && !process->privileged) {
       debug_printf("create_port: process %u isn't privileged enough for '%s'\n", process->uid, name);
@@ -46,12 +46,24 @@ int create_port(process_t *process, char *name, bool client_reserves, kobj_handl
       debug_printf("create_port: port '%s' already exists\n", name);
       return MSG_ERR_NAME_TAKEN;
    }
+   return 0;
+}
+
+int create_port(process_t *process, char *name, bool client_reserves, kobj_handle_t *port_h) {
+   if(name) {
+      int r = validate_port_name(process, name);
+      if(r < 0) return r;
+   }
 
    msg_port_t *port = kmalloc(sizeof(msg_port_t));
    if(!port)
       return MSG_ERR_NOMEM;
 
-   strncpy(port->name, name, sizeof(port->name)-1);
+   port->closed = false;
+   if(name)
+      strncpy(port->name, name, sizeof(port->name)-1);
+   else
+      port->name[0] = '\0';
    port->owner = process;
    for(int i = 0; i < MSG_MAX_CHANNELS; i++)
       port->channels[i] = NULL;
@@ -75,8 +87,10 @@ int create_port(process_t *process, char *name, bool client_reserves, kobj_handl
       return MSG_ERR_HANDLE_FAIL;
    }
 
-   port->next = ports;
-   ports = port;
+   if(name) {
+      port->next = ports;
+      ports = port;
+   }
 
    *port_h = h;
    return 0;
@@ -388,7 +402,9 @@ int port_send(registers_t *regs, task_state_t *task, handle_t conn_h, msg_send_t
 
 // set event flags & wake
 int port_signal(msg_port_t *port, uint32_t flag) {
-   port->signal_flags |= flag; // stays set even if delivery failure is returned
+   uint32_t new_flag = port->signal_flags | flag;
+   bool changed = new_flag != port->signal_flags;
+   port->signal_flags = new_flag; // stays set even if delivery failure is returned
    int w = msg_find_waiter(port);
    // no waiters
    if(w < 0) {
@@ -400,7 +416,7 @@ int port_signal(msg_port_t *port, uint32_t flag) {
       if(notified == MSG_NOTIFY_DELIVERED)
          port->signal_flags = 0;
 
-      return 0; // success
+      return changed; // success
    }
 
    msg_waiter_t *waiter = &port->waiters[w];
@@ -414,7 +430,7 @@ int port_signal(msg_port_t *port, uint32_t flag) {
    waiter_task->registers.ebx = r;
    waiter->active = false;
    task_resume(waiter_task);
-   return r;
+   return r < 0 ? r : changed;
 }
 
 static bool msg_add_waiter(msg_port_t *port, task_state_t *task, msg_recv_t *recv_msg) {
@@ -1081,7 +1097,17 @@ void port_free_connection(kobj_inst_t *inst) {
 // close all connections (notifies clients)
 void port_stop(kobj_inst_t *inst) {
    msg_port_t *port = inst->data;
+   port->closed = true;
 
+   // drop from ports list
+   for(msg_port_t **link = &ports; *link; link = &(*link)->next) {
+      if(*link == port) {
+         *link = port->next;
+         break;
+      }
+   }
+
+   // close all channels/conns (notifies)
    for(int i = 0; i < port->channel_count; i++) {
       msg_channel_t *channel = port->channels[i];
       if(!channel) continue;
@@ -1105,12 +1131,6 @@ void port_stop(kobj_inst_t *inst) {
 
 void port_free(kobj_inst_t *inst) {
    msg_port_t *port = inst->data;
-   for(msg_port_t **link = &ports; *link; link = &(*link)->next) {
-      if(*link == port) {
-         *link = port->next;
-         break;
-      }
-   }
    kfree(port);
 }
 

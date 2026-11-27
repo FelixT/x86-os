@@ -69,7 +69,7 @@ void window_term_keypress(uint16_t key, void *window) {
 
    if((key >= 'A' && key <= 'Z') || (key >= 'a' && key <= 'z') || (key >= '0' && key <= '9')
     || key == ' ' || key == '/' || key == '.' || key == '-' || key == '(' || key == ')' || key == '<' || key == '>'
-    || key == '=' || key == '+' || key == '|') {
+    || key == '=' || key == '+' || key == '|' || key == '_') {
 
       // write to current window
       gui_window_t *selected = (gui_window_t*)window;
@@ -231,7 +231,8 @@ void term_cmd_help() {
    window_term_printf("  TEST, MTRR, DESKTOP\n");
    window_term_printf("  MEM <page>, DMPMEM addr <bytes>\n");
    window_term_printf("  BG colour, BGIMG path\n");
-   window_term_printf("  PADDING size, REDRAWALL\n");
+   window_term_printf("  PADDING size, PADDING_Y size\n");
+   window_term_printf("  REDRAWALL\n");
    window_term_printf("  PCI, TASKI <task>, CHANNELS\n");
    window_term_printf("  SIGNAL <port> <flag>\n");
    window_term_printf("  HANDLES <task>\n");
@@ -432,7 +433,12 @@ void term_cmd_redrawall() {
 
 void term_cmd_padding(char *arg) {
    int padding = stoi((char*)arg);
-   getFont()->padding = padding;
+   set_font_padding(padding);
+}
+
+void term_cmd_padding_y(char *arg) {
+   int padding = stoi((char*)arg);
+   getFont()->padding_y = padding;
 }
 
 void term_cmd_pci() {
@@ -588,6 +594,8 @@ void window_term_checkcmd(void *window) {
       term_cmd_redrawall();
    else if(strequ(command, "PADDING"))
       term_cmd_padding((char*)arg);
+   else if(strequ(command, "PADDING_Y"))
+      term_cmd_padding_y((char*)arg);
    else if(strequ(command, "LAUNCH"))
       term_cmd_launch((char*)arg);
    else if(strequ(command, "BGIMG"))

@@ -15,18 +15,19 @@ static inline int event_time_until(event_t *event) {
     return (int)(event->time - timer_i);
 }
 
-void events_add(int delta, void (*callback)(void *regs, void *msg), void *msg, int taskid) {
+event_t *events_add(int delta, void (*callback)(void *regs, void *msg), void *msg, int taskid) {
     if(!events_active) {
         events_active = true;
     }
     
     event_t *event = kmalloc(sizeof(event_t));
-    if(!event) return;
+    if(!event) return NULL;
     event->time = timer_i + delta;
     event->callback = callback;
     event->task = taskid;
     event->task_uid = (taskid >= 0) ? gettasks()[taskid].task_uid : 0;
     event->msg = msg;
+    event->prev = NULL;
     event->next = NULL;
 
     // find place for it
@@ -34,14 +35,15 @@ void events_add(int delta, void (*callback)(void *regs, void *msg), void *msg, i
     // If no first event, this is it
     if(first_event == NULL) {
         first_event = event;
-        return;
+        return event;
     }
 
     // If sooner than first, put this as first
     if(event_time_until(event) < event_time_until(first_event)) {
         event->next = first_event;
+        first_event->prev = event;
         first_event = event;
-        return;
+        return event;
     }
 
     // If sooner than next, put this as next 
@@ -49,14 +51,19 @@ void events_add(int delta, void (*callback)(void *regs, void *msg), void *msg, i
     while(e->next != NULL) {
         if(event_time_until(event) < event_time_until(e->next)) {
             event->next = e->next;
+            if(event->next)
+                event->next->prev = event;
+            event->prev = e;
             e->next = event;
-            return;
+            return event;
         }
         e = e->next;
     }
 
     // Otherwise, last
     e->next = event;
+    event->prev = e;
+    return event;
 }
 
 void event_fire(registers_t *regs, event_t *event) {
@@ -72,7 +79,13 @@ void event_fire(registers_t *regs, event_t *event) {
         // call function as kernel if task is -1
         (*(void(*)(void*,void*))event->callback)((void*)regs, event->msg);
     }
+}
 
+static void event_unlink(event_t *e) {
+    if(e->prev) e->prev->next = e->next;
+    else first_event = e->next;
+    if(e->next) e->next->prev = e->prev;
+    e->prev = e->next = NULL;
 }
 
 void events_check(registers_t *regs) {
@@ -85,14 +98,14 @@ void events_check(registers_t *regs) {
             if(first_event->task >= 0
             && !gettasks()[first_event->task].enabled) {
                 debug_writestr("Event is from an ended task\n");
-                event_t *next = first_event->next;
-                kfree(first_event);
-                first_event = next;
+                event_t *e = first_event;
+                event_unlink(e);
+                kfree(e);
                 continue;
             }
 
             event_t *e = first_event;
-            first_event = e->next;
+            event_unlink(e);
             event_fire(regs, e);
 
             kfree(e);
@@ -100,4 +113,9 @@ void events_check(registers_t *regs) {
             return;
         }
     }
+}
+
+void event_remove(event_t *event) {
+    event_unlink(event);
+    kfree(event);
 }
