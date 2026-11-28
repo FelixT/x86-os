@@ -13,6 +13,8 @@ struct netdev_t {
    handle_t device;
 
    // implemented by driver
+   void (*enable_int)(netdev_t *dev);
+   void (*handle_int)(netdev_t *dev);
    int (*send)(netdev_t *dev, uint8_t *frame, uint16_t len);
    void (*poll)(netdev_t *dev); // drain hardware, call dev->rx for each frame
    void (*free)(netdev_t *dev);

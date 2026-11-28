@@ -385,8 +385,9 @@ bool ata_write_exact(bool primaryBus, bool masterDrive, uint32_t addr, uint8_t *
    return true;
 }
 
-void ata_interrupt(registers_t *regs) {
+void ata_interrupt(registers_t *regs, int index) {
    (void)regs;
+   (void)index;
    // read status
    uint16_t ioPort;
    ioPort = ATA_PORT_PRIMARY;

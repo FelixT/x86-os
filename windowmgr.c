@@ -721,8 +721,15 @@ void window_draw_outline(gui_window_t *window, bool occlude) {
          if(window->x - 1 < win->x + win->width
          && window->x + window->width + 1 > win->x
          && window->y - 1 < win->y + win->height
-         && window->y + window->height + 1 > win->y)
+         && window->y + window->height + 1 > win->y) {
+            // window is occluded, composite outline as strips
+            int x = window->x, y = window->y, w = window->width, h = window->height;
+            windowmgr_redraw_rect((rect_t){.x = x-1, .y = y-1, .w = w+3, .h = TITLEBAR_HEIGHT+1}); // titlebar + top
+            windowmgr_redraw_rect((rect_t){.x = x-1, .y = y+TITLEBAR_HEIGHT, .w = 1, .h = h+2-TITLEBAR_HEIGHT}); // left
+            windowmgr_redraw_rect((rect_t){.x = x+w, .y = y+TITLEBAR_HEIGHT, .w = 2, .h = h+2-TITLEBAR_HEIGHT}); // right + shadow
+            windowmgr_redraw_rect((rect_t){.x = x-1, .y = y+h, .w = w+3, .h = 2}); // bottom + shadow
             return;
+         }
       }
    }
 

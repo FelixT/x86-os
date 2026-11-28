@@ -402,6 +402,10 @@ int port_send(registers_t *regs, task_state_t *task, handle_t conn_h, msg_send_t
 
 // set event flags & wake
 int port_signal(msg_port_t *port, uint32_t flag) {
+   if(port->closed) {
+      debug_printf("port_signal: port is closed\n");
+      return MSG_ERR_DISCONNECTED;
+   }
    uint32_t new_flag = port->signal_flags | flag;
    bool changed = new_flag != port->signal_flags;
    port->signal_flags = new_flag; // stays set even if delivery failure is returned

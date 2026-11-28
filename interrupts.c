@@ -24,7 +24,7 @@ static idt_entry_t idt[256];
 static idtr_t idtr;
 
 #define IRQ_SIZE 32
-void (*irqs[IRQ_SIZE])(registers_t *regs);
+void (*irqs[IRQ_SIZE])(registers_t *regs, int index);
 
 #define DEBUG_DELAYS 0
 
@@ -41,10 +41,6 @@ void idt_set_descriptor(uint8_t vector, void* isr, uint8_t flags) {
 void pic_remap() {
 
    // avoid irq conflicts: the first 32 irqs are reserved by intel for cpu interruptions
-
-   unsigned char a1 = inb(0x21); // save masks
-	unsigned char a2 = inb(0xA1);
- 
 	outb(0x20, 0x11);  // starts the initialization sequence (in cascade mode)
 	outb(0xA0, 0x11);
 
@@ -53,12 +49,37 @@ void pic_remap() {
 	outb(0x21, 0x04); // tell master slaves location at irq2
 	outb(0xA1, 0x02); // tell slave its cascade identity
  
-	outb(0x21, 0x01);
+	outb(0x21, 0x01); // 8086/8088 mode
 	outb(0xA1, 0x01);
  
-	outb(0x21, a1);   // restore saved masks.
-	outb(0xA1, a2);
+	outb(0x21, 0xFF & ~(1 << 2)); // mask all except irq2 (cascade)
+	outb(0xA1, 0xFF);
+}
 
+void pic_mask(uint8_t irq) {
+   if(irq >= 16) return;
+   if(irq < 8) {
+      uint8_t mask = inb(0x21);
+      mask |= (1 << irq);
+      outb(0x21, mask);
+   } else {
+      uint8_t mask = inb(0xA1);
+      mask |= (1 << (irq-8));
+      outb(0xA1, mask);
+   }
+}
+
+void pic_unmask(uint8_t irq) {
+   if(irq >= 16) return;
+   if(irq < 8) {
+      uint8_t mask = inb(0x21);
+      mask &= ~(1 << irq);
+      outb(0x21, mask);
+   } else {
+      uint8_t mask = inb(0xA1);
+      mask &= ~(1 << (irq-8));
+      outb(0xA1, mask);
+   }
 }
 
 void idt_init() {
@@ -146,11 +167,17 @@ char scan_to_char(int scan_code, bool caps) {
    return c;
 }
 
-void register_irq(int index, void (*handler)(registers_t *regs)) {
-   irqs[index] = handler;
+void *get_irq_handler(int index) {
+   return (void*)irqs[index];
 }
 
-void software_handler(registers_t *regs) {
+void register_irq(int index, void (*handler)(registers_t *regs, int index)) {
+   irqs[index] = handler;
+   pic_unmask(index);
+}
+
+void software_handler(registers_t *regs, int index) {
+   (void)index;
    task_state_t *task = &gettasks()[get_current_task()];
    task->in_syscall = true;
    task->syscall_no = regs->eax;
@@ -164,8 +191,9 @@ void software_handler(registers_t *regs) {
    }
 }
 
-void keyboard_handler(registers_t *regs) {
+void keyboard_handler(registers_t *regs, int index) {
    (void)regs;
+   (void)index;
    unsigned char scan_code = inb(0x60);
 
    if(videomode == 0) {
@@ -190,8 +218,9 @@ uint8_t mouse_data[4];
 extern bool mouse_enabled;
 extern bool mouse_scrolling_enabled;
 
-void mouse_handler(registers_t *regs) {
+void mouse_handler(registers_t *regs, int index) {
    (void)regs;
+   (void)index;
    if(!mouse_enabled) return;
 
    uint8_t status = inb(0x64);
@@ -273,8 +302,9 @@ void timer_set_hz(int hz) {
 uint32_t delayed_ticks = 0;
 #endif
 
-void timer_handler(registers_t *regs) {
+void timer_handler(registers_t *regs, int index) {
    (void)regs;
+   (void)index;
    timer_i++;
    events_check();
    tasks_tick();
@@ -413,6 +443,16 @@ fault_type_t identify_fault_type(registers_t *regs) {
 
 void err_exception_handler(int int_no, registers_t *regs);
 
+static void send_eoi(int int_no) {
+   // send end of command code 0x20 to pic
+   if(int_no < 48) {
+      if(int_no >= 40) {
+         outb(0xA0, 0x20); // slave command
+      }
+      outb(0x20, 0x20); // master command
+   }
+}
+
 void exception_handler(int int_no, registers_t *regs) {
    int irq_no = int_no - 32;
    if(irq_no < 0) {
@@ -438,15 +478,6 @@ void exception_handler(int int_no, registers_t *regs) {
       }
    }
 
-   // send end of command code 0x20 to pic
-   // safe to do this here as interrupts are disabled
-   if(int_no < 48) {
-      if(int_no >= 40) {
-         outb(0xA0, 0x20); // slave command
-      }
-      outb(0x20, 0x20); // master command
-   }
-
    // IRQ numbers: https://www.computerhope.com/jargon/i/irq.htm
 
    if(irq_no >= IRQ_SIZE || irqs[irq_no] == NULL) {
@@ -460,9 +491,11 @@ void exception_handler(int int_no, registers_t *regs) {
          gui_writenumat(int_no, 0, 0, 0);
          debug_writestr(buffer);
       }
+      send_eoi(int_no);
    } else {
       task_interrupt_save();
-      irqs[irq_no](regs);
+      irqs[irq_no](regs, irq_no);
+      send_eoi(int_no);
       task_interrupt_complete(regs); // not guaranteed to return
    }
 

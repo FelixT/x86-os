@@ -48,8 +48,7 @@ typedef struct eth_arp_t {
 
 #define ARP_CACHE_SIZE 16
 #define ARP_QUEUE_SIZE 8
-#define ARP_RETRY_TICKS 100 // ticks between arp retransmits
-#define ARP_MAX_TRIES 4
+#define ARP_MAX_TRIES 10
 
 typedef enum { ARP_FREE, ARP_PENDING, ARP_RESOLVED } arp_state_t;
 
@@ -57,7 +56,6 @@ typedef struct arp_entry_t {
    uint32_t ip;
    uint8_t mac[6];
    arp_state_t state;
-   uint32_t last_req; // tick of last request sent (retransmit timer)
    uint8_t tries; // arp requests sent while pending
 } arp_entry_t;
 
@@ -210,7 +208,6 @@ static void arp_resolve(netdev_t *dev, uint32_t ip) {
    arp_cache[i].ip = ip;
    arp_cache[i].state = ARP_PENDING;
    arp_cache[i].tries = 1;
-   arp_cache[i].last_req = get_tick();
    arp_request(dev, ip);
 }
 
@@ -226,17 +223,14 @@ int net_tx(netdev_t *dev, uint32_t next_hop, uint16_t ethertype, uint8_t *payloa
 
 // retransmit/expire pending arp requests
 void arp_tick(netdev_t *dev) {
-   uint32_t now = get_tick();
    for(int i = 0; i < ARP_CACHE_SIZE; i++) {
       arp_entry_t *e = &arp_cache[i];
       if(e->state != ARP_PENDING) continue;
-      if(now - e->last_req < ARP_RETRY_TICKS) continue;
       if(e->tries >= ARP_MAX_TRIES) {
          arp_drop_queue(e->ip); // give up & drop from queue
          e->state = ARP_FREE;
       } else {
          e->tries++;
-         e->last_req = now;
          arp_request(dev, e->ip);
       }
    }
@@ -282,7 +276,7 @@ static bool parse_ip(const char *s, uint32_t *out) {
    return true;
 }
 
-void callback(char *buffer) {
+void parse_cmd(char *buffer) {
    char cmd[16], arg[64];
    if(!strsplit(cmd, arg, buffer, ' ')) {
       strcpy(cmd, buffer); // no argument
@@ -310,8 +304,6 @@ void callback(char *buffer) {
          printf("usage: udp <a.b.c.d> <port> <msg>\n");
       }
    }
-
-   end_subroutine();
 }
 
 void _start() {
@@ -349,12 +341,56 @@ void _start() {
 
    printf("Polling - IP: %i.%i.%i.%i\n", LOCAL_IP);
 
-   wm_override(WM_CHECKCMD, &callback, -1); // debugging commands
+   // setup server
+   handle_t port;
+   int r = create_port("net", false, &port);
+   if(r < 0) {
+      printf("create_port failed: %i\n", r);
+      dev->free(dev);
+      free(frame_buffer);
+      exit(1);
+   }
+
+   if(!hcontrol(dev->device, PCI_CTRL_IRQ_PORT, port, NULL)) {
+      printf("failed to register irq\n");
+      dev->free(dev);
+      free(frame_buffer);
+      exit(1);
+   }
+
+   wm_override(WM_DRAW, NULL, -1);
+   wm_override(WM_KEYPRESS, NULL, -1);
+
+   uint8_t buf[256];
+
+   if(dev->enable_int)
+      dev->enable_int(dev); // enable interrupts on the device
+
+   timer_create(port, 100, true); // tick every 100ms for arp retransmit/expire
 
    while(true) {
-      dev->poll(dev); // drain any frames the card received
-      arp_tick(dev); // retransmit/expire pending arp requests
-      yield();
+      if(dev->poll)
+         dev->poll(dev); // drain any frames the card received
+
+      handle_t conn_h;
+      uint32_t call_uid, flags;
+      r = msg_sync_receive(port, buf, 255, &call_uid, &conn_h, &flags);
+      if(r < 0) {
+         printf("receive failed: %i\n", r);
+         continue;
+      }
+      if(flags) {
+         if(flags & MSG_SIGNAL_IRQ) {
+            if(dev->handle_int)
+               dev->handle_int(dev);
+         }
+         if(flags & MSG_SIGNAL_TIMER) {
+            arp_tick(dev);
+         }
+         continue;
+      }
+      buf[r] = '\0';
+      parse_cmd((char*)buf);
    }
 
    // currently unreachable

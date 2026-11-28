@@ -57,14 +57,17 @@ typedef struct {
 } __attribute__((packed)) tss_t;
 
 void idt_init();
-void register_irq(int index, void (*handler)(registers_t *regs));
-void timer_handler(registers_t *regs);
+void register_irq(int index, void (*handler)(registers_t *regs, int index));
+void timer_handler(registers_t *regs, int index);
 void timer_set_hz(int hz);
 uint32_t get_timer_tick();
-void keyboard_handler(registers_t *regs);
-void mouse_handler(registers_t *regs);
-void software_handler(registers_t *regs);
+void keyboard_handler(registers_t *regs, int index);
+void mouse_handler(registers_t *regs, int index);
+void software_handler(registers_t *regs, int index);
 void crash_task(int int_no, registers_t *regs, int task);
 __attribute__((noreturn)) void kernel_panic(void);
+void *get_irq_handler(int index);
+void pic_mask(uint8_t irq);
+void pic_unmask(uint8_t irq);
 
 #endif

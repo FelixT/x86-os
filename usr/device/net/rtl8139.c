@@ -32,6 +32,7 @@ static netdev_t device;
 #define RTL_CBR 0x3A // write ptr
 #define RTL_TSAD0 0x20 // +4*i : buffer phys address
 #define RTL_TSD0  0x10 // +4*i : status/length (write to fire)
+#define RTL_ISR 0x3E
 
 // 4x2K write/tx buffers
 
@@ -103,6 +104,20 @@ void rtl_free(netdev_t *dev) {
    unmap((uint32_t)rx_dma);
    for(int i = 0; i < 4; i++)
       unmap((uint32_t)tx_dma[i]);
+}
+
+void rtl_enable_int(netdev_t *dev) {
+   (void)dev;
+   *(volatile uint16_t*)(io + RTL_IMR) = 0x0005; // enable rx/tx interrupts
+}
+
+void rtl_handle_int(netdev_t *dev) {
+   (void)dev;
+   uint16_t status = *(volatile uint16_t*)(io + RTL_ISR);
+   *(volatile uint16_t*)(io + RTL_ISR) = status; // ack
+   if(status & 0x01) // rx ok
+      rtl_poll(dev);
+   hcontrol(dev->device, PCI_CTRL_IRQ_ACK, 0, NULL); // unmask irq
 }
 
 // rtl8139 usermode driver
@@ -196,8 +211,10 @@ netdev_t *rtl_init() {
 
    device.state = NULL;
    device.send = &rtl_send;
-   device.poll = &rtl_poll;
+   device.poll = NULL;
    device.free = &rtl_free;
+   device.enable_int = &rtl_enable_int;
+   device.handle_int = &rtl_handle_int;
    device.device = h;
    return &device;
 }

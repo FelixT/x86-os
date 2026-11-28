@@ -208,7 +208,7 @@ typedef enum {
 
 // signals - hardcoded bits (for now)
 #define MSG_SIGNAL_TIMER (1u << 1)
-//#define MSG_SIGNAL_IRQ (1u << 2)
+#define MSG_SIGNAL_IRQ (1u << 2)
 
 typedef enum {
    MSG_READ_EMPTY = 0,
@@ -300,6 +300,8 @@ typedef enum {
 
 typedef enum {
    PCI_CTRL_DMA, // arg: enable (1/0)
+   PCI_CTRL_IRQ_PORT, // arg: port handle
+   PCI_CTRL_IRQ_ACK
 } pci_ctrl_t;
 
 typedef enum {

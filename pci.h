@@ -16,6 +16,8 @@ typedef struct pci_device_t {
    uint16_t vendor, device;
    kobj_inst_t *inst; // may be referenced by one kobj
    pci_device_bar_t bars[6];
+   uint8_t irq, pin; // interrupts. 0 for intx disabled
+   kobj_inst_t *port; // port that irqs are signaled on
 } pci_device_t;
 
 void pci_check_devices();
@@ -25,6 +27,6 @@ pci_device_t *get_pci_devices(int *count);
 pci_device_t *pci_find_device(uint16_t vendor, uint16_t device_id);
 void pci_stop(kobj_inst_t *inst); // clear MMIO decode + bus mastering
 void pci_free_inst(kobj_inst_t *inst);
-bool pci_control(kobj_inst_t *inst, int operation, uint32_t arg, uint32_t *out);
+bool pci_control(kobj_inst_t *inst, process_t *process, int operation, uint32_t arg, uint32_t *out);
 
 #endif

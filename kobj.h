@@ -33,7 +33,7 @@ typedef struct kobj_t {
     void (*close_func)(kobj_ref_t *ref, process_t *process, bool ending); // called when a ref is closed (ending = closing as process is ending)
     void (*free_func)(kobj_inst_t *inst); // called when last ref is closed
     bool (*map_func)(kobj_inst_t *inst, int index, kobj_mapping_t *mapping);
-    bool (*control_func)(kobj_inst_t *inst, int operation, uint32_t arg, uint32_t *out);
+    bool (*control_func)(kobj_inst_t *inst, process_t *process, int operation, uint32_t arg, uint32_t *out);
 } kobj_t;
 
 typedef struct kobj_inst_t {

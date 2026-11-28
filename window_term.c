@@ -438,7 +438,7 @@ void term_cmd_padding(char *arg) {
 
 void term_cmd_padding_y(char *arg) {
    int padding = stoi((char*)arg);
-   getFont()->padding_y = padding;
+   set_font_padding_y(padding);
 }
 
 void term_cmd_pci() {

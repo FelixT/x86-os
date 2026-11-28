@@ -1207,19 +1207,16 @@ void api_set_setting(registers_t *regs) {
          break;
       case SETTING_SYS_FONT_PATH: {
          char *path = (char*)regs->ecx;
-         if(api_validate_str(path, 256) < 0) {
-            regs->ebx = -1; // invalid path
+         if(api_validate_str(path, 256) < 0)
             return;
-         }
          int fsize;
          fontfile_t *file = (fontfile_t*)fs_read_file_kernel(path, &fsize);
-         if(!file) {
-            regs->ebx = -1; // not found
-            return;
-         }
+         if(!file) return;
+         bool loaded = font_validate(file, fsize) && font_load(file);
+         kfree(file);
+         if(!loaded) return;
          strncpy(settings->font_path, path, sizeof(settings->font_path));
-         font_load(file);
-         // memory leak as never free prev file
+         gui_redrawall();
          break;
       }
       case SETTING_THEME_TYPE:
@@ -1682,7 +1679,7 @@ void api_control_handle(registers_t *regs) {
    kobj_inst_t *inst = ref->inst;
    if(!inst->obj->control_func) return;
    uint32_t out = 0;
-   bool result = inst->obj->control_func(inst, op, arg, &out);
+   bool result = inst->obj->control_func(inst, process, op, arg, &out);
    regs->ebx = result;
    regs->ecx = out;
 }
