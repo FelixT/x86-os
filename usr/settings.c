@@ -25,6 +25,14 @@ wo_t *colour2_colourbox;
 wo_t *windowbg_colourbox;
 wo_t *windowtxt_colourbox;
 
+static bool escalated = false;
+
+static bool set_setting_wrapper(api_setting_t setting, uint32_t value) {
+   if(!escalated)
+      escalated = escalate();
+   return set_setting(setting, value);
+}
+
 void title_draw(wo_t *wo, draw_context_t context) {
    (void)wo;
    int x = ui->wos[1]->x - 10;
@@ -115,13 +123,13 @@ void scroll(int deltaY, int offsetY, int window) {
 void set_theme(wo_t *wo, int index, int window) {
    (void)wo;
    (void)window;
-   set_setting(SETTING_THEME_TYPE, index);
+   set_setting_wrapper(SETTING_THEME_TYPE, index);
 }
 
 void set_colour1(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   set_setting(SETTING_WIN_TITLEBARCOLOUR, hextouint(input->text + 2));
+   set_setting_wrapper(SETTING_WIN_TITLEBARCOLOUR, hextouint(input->text + 2));
    label_t *colourbox = colour1_colourbox->data;
    colourbox->colour_bg = (uint16_t)hextouint(input->text + 2);
    ui_redraw(ui);
@@ -130,7 +138,7 @@ void set_colour1(wo_t *wo, int window) {
 void set_colour2(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   set_setting(SETTING_WIN_TITLEBARCOLOUR2, hextouint(input->text + 2));
+   set_setting_wrapper(SETTING_WIN_TITLEBARCOLOUR2, hextouint(input->text + 2));
    label_t *colourbox = colour2_colourbox->data;
    colourbox->colour_bg = (uint16_t)hextouint(input->text + 2);
    ui_redraw(ui);
@@ -139,7 +147,7 @@ void set_colour2(wo_t *wo, int window) {
 void set_window_bgcolour(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   set_setting(SETTING_WIN_BGCOLOUR, hextouint(input->text + 2));
+   set_setting_wrapper(SETTING_WIN_BGCOLOUR, hextouint(input->text + 2));
    label_t *colourbox = windowbg_colourbox->data;
    colourbox->colour_bg = (uint16_t)hextouint(input->text + 2);
    ui_redraw(ui);
@@ -148,14 +156,14 @@ void set_window_bgcolour(wo_t *wo, int window) {
 void set_window_txtcolour(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   set_setting(SETTING_WIN_TXTCOLOUR, hextouint(input->text + 2));
+   set_setting_wrapper(SETTING_WIN_TXTCOLOUR, hextouint(input->text + 2));
    label_t *colourbox = windowtxt_colourbox->data;
    colourbox->colour_bg = (uint16_t)hextouint(input->text + 2);
    ui_redraw(ui);
 }
 
 void set_font_padding(int value) {
-   set_setting(SETTING_SYS_FONT_PADDING, value);
+   set_setting_wrapper(SETTING_SYS_FONT_PADDING, value);
    clear_w(-1);
    ui_redraw(ui);
 }
@@ -163,7 +171,7 @@ void set_font_padding(int value) {
 void set_bgcolour(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   set_setting(SETTING_BGCOLOUR, hextouint(input->text + 2));
+   set_setting_wrapper(SETTING_BGCOLOUR, hextouint(input->text + 2));
    label_t *colourbox = bgcolour_colourbox->data;
    colourbox->colour_bg = (uint16_t)hextouint(input->text + 2);
    ui_redraw(ui);
@@ -172,19 +180,19 @@ void set_bgcolour(wo_t *wo, int window) {
 void set_desktop_enabled(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   set_setting(SETTING_DESKTOP_ENABLED, strtoint(input->text));
+   set_setting_wrapper(SETTING_DESKTOP_ENABLED, strtoint(input->text));
 }
 
 void set_desktop_bgimg_enabled(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   set_setting(SETTING_DESKTOP_BGIMG_ENABLED, strtoint(input->text));
+   set_setting_wrapper(SETTING_DESKTOP_BGIMG_ENABLED, strtoint(input->text));
 }
 
 void set_bgimage(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   if(!set_setting(SETTING_DESKTOP_BGIMG_PATH, (uint32_t)input->text)) {
+   if(!set_setting_wrapper(SETTING_DESKTOP_BGIMG_PATH, (uint32_t)input->text)) {
       dialog_msg("Error", "Couldn't set background image");
       return;
    }
@@ -200,7 +208,7 @@ void set_bgimage(wo_t *wo, int window) {
 
 void set_font(wo_t *wo, int window) {
    input_t *input = wo->data;
-   if(!set_setting(SETTING_SYS_FONT_PATH, (uint32_t)input->text))
+   if(!set_setting_wrapper(SETTING_SYS_FONT_PATH, (uint32_t)input->text))
       dialog_msg("Error", "Couldn't set font");
    clear_w(window);
    ui_redraw(ui);
@@ -221,7 +229,7 @@ void fontpath_browse_callback(char *path, int window, wo_t *wo) {
 void set_gradientstyle(wo_t *wo, int index, int window) {
    (void)wo;
    (void)window;
-   set_setting(SETTING_THEME_GRADIENTSTYLE, index);
+   set_setting_wrapper(SETTING_THEME_GRADIENTSTYLE, index);
 }
 
 void desktop_enable_checkbox_callback(wo_t *wo, int window) {
@@ -241,13 +249,13 @@ void desktop_enable_bgimg_checkbox_callback(wo_t *wo, int window) {
 }
 
 void set_mouse_speed(int value) {
-   set_setting(SETTING_MOUSE_SPEED, value);
+   set_setting_wrapper(SETTING_MOUSE_SPEED, value);
 }
 
 void set_mouse_wrap(wo_t *wo, int window) {
    (void)window;
    input_t *input = wo->data;
-   set_setting(SETTING_MOUSE_WRAP, strtoint(input->text));
+   set_setting_wrapper(SETTING_MOUSE_WRAP, strtoint(input->text));
 }
 
 void resize() {

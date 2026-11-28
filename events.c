@@ -5,8 +5,14 @@
 
 bool events_active = false;
 
-// events queue
 event_t *first_event = NULL;
+
+// events processing queue
+#define EVENT_PROC_QUEUE_SIZE 32
+
+int event_proc_taskid;
+static event_t *event_proc_queue_buf[EVENT_PROC_QUEUE_SIZE];
+static kqueue_t event_proc_queue = { .buffer = &event_proc_queue_buf, .elem_size = sizeof(event_t*), .capacity = EVENT_PROC_QUEUE_SIZE, .head = 0, .tail = 0 };
 
 // wraps at ~25 days
 extern uint32_t timer_i;
@@ -15,7 +21,7 @@ static inline int event_time_until(event_t *event) {
     return (int)(event->time - timer_i);
 }
 
-event_t *events_add(int delta, void (*callback)(void *regs, void *msg), void *msg, int taskid) {
+event_t *events_add(int delta, void (*callback)(void *msg), void *msg, int taskid) {
     if(!events_active) {
         events_active = true;
     }
@@ -66,18 +72,22 @@ event_t *events_add(int delta, void (*callback)(void *regs, void *msg), void *ms
     return event;
 }
 
-void event_fire(registers_t *regs, event_t *event) {
+void event_fire(event_t *event) {
     if(event->callback == NULL) return;
 
     if(event->task >= 0) {
         task_state_t *task = &gettasks()[event->task];
+        if(!task->enabled) {
+            debug_writestr("Event is from an ended task\n");
+            return;
+        }
+
         if(task->task_uid != event->task_uid) return;
         uint32_t args[1] = { (uint32_t)event->msg };
         task_queue_subroutine(task, E_EVENT, (uint32_t)(event->callback), args, 1);
-        task_interrupt_set(event->task, true);
     } else {
         // call function as kernel if task is -1
-        (*(void(*)(void*,void*))event->callback)((void*)regs, event->msg);
+        event->callback(event->msg);
     }
 }
 
@@ -88,7 +98,7 @@ static void event_unlink(event_t *e) {
     e->prev = e->next = NULL;
 }
 
-void events_check(registers_t *regs) {
+void events_check() {
     if(!events_active) return;
 
     while(first_event != NULL) {
@@ -106,9 +116,9 @@ void events_check(registers_t *regs) {
 
             event_t *e = first_event;
             event_unlink(e);
-            event_fire(regs, e);
-
-            kfree(e);
+            kqueue_push(&event_proc_queue, &e);
+            task_resume(&gettasks()[event_proc_taskid]);
+            task_interrupt_set(event_proc_taskid, true);
         } else {
             return;
         }
@@ -118,4 +128,22 @@ void events_check(registers_t *regs) {
 void event_remove(event_t *event) {
     event_unlink(event);
     kfree(event);
+}
+
+void event_thread_main() {
+    event_proc_taskid = get_current_task();
+    while(true) {
+        event_t *event;
+        if(!kqueue_pop(&event_proc_queue, &event)) { // queue is empty            
+            task_pause(get_current_task_state(), PAUSE_KTHREAD);
+            kernel_yield();
+            continue;
+        }
+
+        event_fire(event);
+        kfree(event);
+
+        if(kqueue_count(&event_proc_queue) > 0)
+            kernel_yield_if_blocking();
+    }
 }

@@ -2,9 +2,8 @@
 #include "msg.h"
 #include "windowmgr.h"
 
-// runs from irq
-static void timer_callback(void *regs, void *msg) {
-   (void)regs;
+// runs on event thread
+static void timer_callback(void *msg) {
    kobj_inst_t *inst = msg;
    timer_t *timer = inst->data;
    msg_port_t *port = timer->port->data;

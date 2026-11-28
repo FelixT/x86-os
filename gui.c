@@ -115,6 +115,7 @@ void gui_init_thread() {
    LAUNCH_KTHREAD(&wm_thread_main, true);
    LAUNCH_KTHREAD(&wm_launch_thread_main, false);
    LAUNCH_KTHREAD(&wm_event_thread_main, false);
+   LAUNCH_KTHREAD(&event_thread_main, false);
    gui_redrawall();
 
    debug_printf("GUI launch thread completed\n");

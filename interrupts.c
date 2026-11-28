@@ -274,8 +274,9 @@ uint32_t delayed_ticks = 0;
 #endif
 
 void timer_handler(registers_t *regs) {
+   (void)regs;
    timer_i++;
-   events_check(regs);
+   events_check();
    tasks_tick();
 
    if(timer_i%3 == 0) {

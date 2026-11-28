@@ -1178,26 +1178,25 @@ void api_set_setting(registers_t *regs) {
    // IN: ecx: value
    // OUT: ebx: 0 = success, -1 failure
 
-   // todo require privilege
    windowmgr_settings_t *settings = windowmgr_get_settings();
 
-   switch(regs->ebx) {
+   api_setting_t setting = regs->ebx;
+   bool privileged = get_current_task_state()->process->privileged;
+   regs->ebx = -1;
+   if(!privileged) return;
+
+   switch(setting) {
       case SETTING_DESKTOP_BGIMG_ENABLED:
          settings->desktop_bgimg_enabled = (bool)regs->ecx;
          gui_redrawall();
          break;
       case SETTING_DESKTOP_BGIMG_PATH: {
          char *path = (char*)regs->ecx;
-         if(api_validate_str(path, 256) < 0) {
-            regs->ebx = -1; // invalid path
+         if(api_validate_str(path, 256) < 0)
             return;
-         }
          int fsize;
          uint8_t *img = fs_read_file_kernel(path, &fsize);
-         if(!img) {
-            regs->ebx = -1; // not found
-            return;
-         }
+         if(!img) return;
          strncpy(settings->desktop_bgimg, path, sizeof(settings->desktop_bgimg));
          desktop_setbgimg(img, fsize);
          break;
@@ -1481,8 +1480,7 @@ void api_get_tasks(registers_t *regs) {
    regs->ebx = read;
 }
 
-void api_sleep_callback(void *regs, void *msg) {
-   (void)regs;
+void api_sleep_callback(void *msg) {
    uint32_t task_uid = (uint32_t)msg;
    task_state_t *tasks = gettasks();
    for(int i = 0; i < TOTAL_TASKS; i++) {

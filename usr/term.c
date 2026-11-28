@@ -102,7 +102,12 @@ uint32_t argtouint(char *str) {
 }
 
 void term_cmd_font(char *arg) {
-   set_setting(SETTING_SYS_FONT_PATH, (uint32_t)arg);
+   if(!escalate()) {
+      printf("Changing the font needs privilege\n");
+      return;
+   }
+   if(!set_setting(SETTING_SYS_FONT_PATH, (uint32_t)arg))
+      printf("Couldn't load font %s\n", arg);
 }
 
 void term_cmd_viewbmp(char *arg) {

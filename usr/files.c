@@ -387,7 +387,8 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
       }
 
       if(strequ(extension, "fon")) {
-         set_setting(SETTING_SYS_FONT_PATH, (uint32_t)fullpath);
+         if(escalate())
+            set_setting(SETTING_SYS_FONT_PATH, (uint32_t)fullpath);
          clear();
          display_items();
       }
