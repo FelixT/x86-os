@@ -571,6 +571,20 @@ static inline int launch_task(char *path, int argc, char **args, bool copy, bool
    return t;
 }
 
+static inline void *vm_alloc(uint32_t size, bool reserve) {
+   uint32_t addr;
+
+   asm volatile (
+      "int $0x30"
+      : "=b" (addr)
+      : "a" (API_VM_ALLOC),
+      "b" (size),
+      "c" (reserve)
+      : "cc", "memory"
+   );
+
+   return (void*)addr;
+}
 
 static inline void *sbrk(uint32_t increment) {
    uint32_t addr;

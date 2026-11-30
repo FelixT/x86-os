@@ -89,5 +89,6 @@ void api_unmap(registers_t *regs);
 void api_get_task_event_count(registers_t *regs);
 void api_control_handle(registers_t *regs);
 void api_handle_info(registers_t *regs);
+void api_vm_alloc(registers_t *regs);
 
 #endif

@@ -235,7 +235,7 @@ void term_cmd_help() {
    window_term_printf("  REDRAWALL\n");
    window_term_printf("  PCI, TASKI <task>, CHANNELS\n");
    window_term_printf("  SIGNAL <port> <flag>\n");
-   window_term_printf("  HANDLES <task>\n");
+   window_term_printf("  HANDLES <task>, REGIONS <task>\n");
 }
 
 void term_cmd_clear(gui_window_t *selected) {
@@ -534,10 +534,22 @@ void term_cmd_handles(char *arg) {
       if(!ref || !ref->inst) continue;
       window_term_printf("%i (%i) - inst %u type %i refcount %i\n", i, i | (KOBJ_HANDLE_CHECK(ref->uid) << 16), ref->inst->uid, ref->inst->obj->type, ref->inst->ref_count);
    }
+}
 
+void term_cmd_regions(char *arg) {
+   int id = strtoint(arg);
+   if(id < 0 || id >= TOTAL_TASKS) {
+      window_term_printf("Task not found\n");
+      return;
+   }
+   task_state_t *task = &gettasks()[id];
+   if(!task->enabled) return;
+   process_t *process = task->process;
    vm_region_t *region = process->regions;
+
+   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "reserved"};
    while(region) {
-      window_term_printf("Region 0x%h size 0x%h inst %u type %u\n", region->vaddr, region->size, region->inst->uid, region->inst->obj->type);
+      window_term_printf("0x%h-0x%h type %u (%s) flags 0x%h\n", region->vaddr, region->vaddr+region->size, region->type, region_types[region->type], region->flags);
       region = region->next;
    }
 }
@@ -618,6 +630,8 @@ void window_term_checkcmd(void *window) {
       term_cmd_mtrr();
    else if(strequ(command, "HANDLES"))
       term_cmd_handles((char*)arg);
+   else if(strequ(command, "REGIONS"))
+      term_cmd_regions((char*)arg);
    else if(strequ(command, "TIME"))
       term_cmd_time();
    else

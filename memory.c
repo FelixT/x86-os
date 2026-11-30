@@ -9,6 +9,7 @@
 #define BLOCK_COUNT (KERNEL_HEAP_SIZE/PAGE_SIZE)
 
 int head = 0; // block num of first free entry
+int alloc_pages = 0; // includes reserved
 
 uint32_t block_bitmap[BLOCK_COUNT/32];
 uint8_t mem_status[BLOCK_COUNT]; // mem_type_t
@@ -53,6 +54,7 @@ static bool set_blocks(int blockStart, int noBlocks, bool value, mem_type_t type
    }
    for(int i = blockStart; i < blockStart + noBlocks; i++)
       mem_status[i] = (type==MEM_HEAP&&i!=blockStart) ? (uint8_t)MEM_HEAPCONT : (uint8_t)type;
+   alloc_pages = alloc_pages + (value ? noBlocks : -noBlocks);
    return true;
 }
 
@@ -91,6 +93,10 @@ void kfree(void *mem) {
          kernel_panic();
          break;
       case MEM_HEAP:
+         if((uint32_t)mem % PAGE_SIZE != 0) { // pointer inside the block's first page
+            debug_printf("Misaligned free at 0x%h\n", mem);
+            kernel_panic();
+         }
          noBlocks++;
          while(blockStart+noBlocks < BLOCK_COUNT) {
             if(mem_status[blockStart+noBlocks] != MEM_HEAPCONT)
@@ -118,6 +124,7 @@ static int next_free(int n) { // first free block at or after n
 void *kmalloc_type(int bytes, mem_type_t type) {
    if(bytes <= 0) return NULL;
    int noBlocks = (bytes + PAGE_SIZE-1)/PAGE_SIZE;
+   if(noBlocks + alloc_pages > BLOCK_COUNT) return NULL;
    int blockStart = 0;
    int blockLength = 0;
    for(int n = head; n < BLOCK_COUNT; n++) {
@@ -175,15 +182,18 @@ uint32_t *memory_get_bitmap() {
 }
 
 int allocated_blocks() {
-   int total = 0;
-   for(int i = 0; i < BLOCK_COUNT/32; i++) {
-      uint32_t x = block_bitmap[i];
-      while(x) {
-         total += (x & 1);
-         x >>= 1;
-      }
-   }
-   return total;
+   return alloc_pages;
+}
+
+bool mem_reserve(int pages) {
+   int total = alloc_pages + pages;
+   if(total > BLOCK_COUNT) return false;
+   alloc_pages = total;
+   return true;
+}
+
+void mem_unreserve(int pages) {
+   alloc_pages -= pages;
 }
 
 // utility

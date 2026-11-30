@@ -110,11 +110,11 @@ int map_size(page_dir_entry_t *dir, uint32_t phys_addr, uint32_t virt_addr, uint
 
 extern uint32_t kernel_end;
 
-page_dir_entry_t *new_page() {
+page_dir_entry_t *new_page(void *process) {
 
    // we use malloc here as it satisfies out 4KiB alignment requirement
 
-   page_dir_entry_t *dir = kmalloc(sizeof(page_dir_entry_t) * 1024);
+   page_dir_entry_t *dir = page_alloc(sizeof(page_dir_entry_t) * 1024);
    if(!dir) {
       debug_printf("new_page: out of physical memory for page directory\n");
       return NULL;
@@ -128,15 +128,18 @@ page_dir_entry_t *new_page() {
    // identity map kernel binary
    for(uint32_t i = KERNEL_START/0x1000; i < KERNEL_END/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 0, 0);
+   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, KERNEL_START, KERNEL_END - KERNEL_START, 0, NULL) != NULL; // reserve
 
    // identity map heap for kernel
    for(uint32_t i = HEAP_KERNEL/0x1000; i < HEAP_KERNEL_END/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 0, 0);
+   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_KERNEL, HEAP_KERNEL_END - HEAP_KERNEL, 0, NULL) != NULL; // reserve
 
    // identity map framebuffer
    for(uint32_t i = (uint32_t)gui_get_framebuffer()/0x1000; i < ((uint32_t)gui_get_framebuffer()+gui_get_framebuffer_size()+0xFFF)/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 0, 0);
    page_set_memtype(dir, (uint32_t)gui_get_framebuffer(), gui_get_framebuffer_size(), 1); // use write combining
+   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, (uint32_t)gui_get_framebuffer(), gui_get_framebuffer_size(), 0, NULL) != NULL; // reserve
 
    if(!ok) {
       debug_printf("new_page: incomplete kernel mapping, discarding page dir\n");
@@ -290,7 +293,7 @@ void page_init() {
    mem_init();
 
    // set up kernel page and switch to it
-   page_dir = new_page();
+   page_dir = new_page(NULL);
 
    // double fault tss uses kernel page
    extern tss_t df_tss_start;

@@ -21,7 +21,7 @@ static inline uint32_t private_hash(uint32_t k) {
 
 static uint32_t futex_key(process_t *process, uint32_t vaddr, uint32_t *process_uid) {
    vm_region_t *region = process_find_vm(process, vaddr);
-   if(region && region->inst->obj->type == KOBJ_SHARED) {
+   if(region && region->type == VM_KOBJ && region->inst->obj->type == KOBJ_SHARED) {
       shared_block_t *block = region->inst->data;
       *process_uid = 0;
       return block->paddr + (vaddr - region->vaddr);

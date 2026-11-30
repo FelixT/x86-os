@@ -26,6 +26,7 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_HANDLE_INFO] = &api_handle_info,
    [API_TIMER_CREATE] = &api_timer_create,
    [API_RETURN_FRAMEBUFFER] = &api_return_framebuffer,
+   [API_VM_ALLOC] = &api_vm_alloc,
    [API_REDRAW_WINDOW] = &api_redraw_window,
    [API_END_TASK] = &api_end_task,
    [API_WM_OVERRIDE] = &api_wm_override,
@@ -487,8 +488,8 @@ void api_launch_task(registers_t *regs) {
             int len = api_validate_str(info->args[i], 0x1000);
             if(len < 0) {
                debug_printf("api_launch_task: arg %u is invalid\n", i);
-               copied_args[i] = NULL;
-               continue;
+               free_launch_args(copied_args, info->argc);
+               return;
             }
             copied_args[i] = page_alloc(len + 1);
             if(!copied_args[i]) {
@@ -638,8 +639,30 @@ void api_debug_write_str(registers_t *regs) {
    debug_printf("t%iw%i: %s\n", get_current_task(), get_current_task_window(), regs->ebx);
 }
 
+void api_vm_alloc(registers_t *regs) {
+   // IN: ebx - int size
+   // IN: ecx - bool reserve physical memory
+   // OUT: ebx - addr or NULL
+   int size = regs->ebx;
+   bool reserve = regs->ecx;
+   regs->ebx = 0;
+   if(size <= 0) return;
+   int pages = (size + PAGE_SIZE-1)/PAGE_SIZE;
+   if(reserve && !mem_reserve(pages)) return;
+   process_t *process = get_current_task_state()->process;
+   vm_region_t *region = process_alloc_vm(process, VM_HEAP, size, VM_FLAG_WRITE, NULL);
+   if(!region) {
+      if(reserve) mem_unreserve(pages);
+      return;
+   }
+   if(reserve)
+      region->reserved += pages;
+   regs->ebx = region->vaddr;
+}
+
 void api_sbrk(registers_t *regs) {
    // change heap size
+   // legacy - use vm_alloc
 
    // IN: ebx - int increment/delta
    // OUT: ebx - old heap end, -1 on error
@@ -650,18 +673,16 @@ void api_sbrk(registers_t *regs) {
    int old_heapsize = (int)(task->process->heap_end - task->process->heap_start);
    int new_heapsize = old_heapsize + delta;
 
-   if(new_heapsize < 0) {
-      regs->ebx = (uint32_t)-1;  // error
-      return;
-   }
+   regs->ebx = (uint32_t)-1;
+
+   if(new_heapsize < 0) return;
 
    uint32_t old_end = page_align_up(task->process->heap_start + old_heapsize);
    uint32_t new_end = page_align_up(task->process->heap_start + new_heapsize);
-   if(new_end >= VM_START) {
-      // todo: check physical memory
-      regs->ebx = (uint32_t)-1;
-      return;
-   }
+
+   if(new_end >= VM_START) return; // sbrk vmem runs from end of prog vmem (heap_start) to VM_START
+
+   uint32_t new_size = new_end - task->process->heap_start;
 
    if(new_end < old_end) {
       // shrink
@@ -672,6 +693,26 @@ void api_sbrk(registers_t *regs) {
          unmap(task->process->page_dir, virt);
          if(phys != (uint32_t)-1)
             kfree((void*)phys);
+      }
+      vm_region_t *region = process_find_vm(task->process, task->process->heap_start);
+      if(region) {
+         if(new_size > 0)
+            region->size = new_end - task->process->heap_start;
+         else
+            process_unmap_vm(task->process, task->process->heap_start);
+      } else {
+         debug_printf("api_sbrk: couldn't find region\n");
+      }
+   } else if(new_end > old_end) {
+      vm_region_t *region = process_find_vm(task->process, task->process->heap_start);
+      if(!region) {
+         region = process_alloc_vm_at(task->process, VM_SBRK, task->process->heap_start, new_size, VM_FLAG_WRITE, NULL);
+         if(!region) return;
+      } else {
+         if(region->type != VM_SBRK) return;
+         // resize existing region
+         if(region->next && region->next->vaddr < new_end) return; // can't resize - overlaps next region
+         region->size = new_size;
       }
    }
 
@@ -1657,6 +1698,11 @@ void api_unmap(registers_t *regs) {
    // OUT: ebx - success
    process_t *process = get_current_task_state()->process;
    uint32_t addr = regs->ebx;
+   vm_region_t *region = process_find_vm(process, addr);
+   if(!region || !(region->type == VM_KOBJ || region->type == VM_HEAP)) {
+      regs->ebx = 0;
+      return;
+   }
    regs->ebx = process_unmap_vm(process, addr);
 }
 

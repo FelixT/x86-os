@@ -21,6 +21,11 @@ uint32_t process_uid_counter = 0;
 uint32_t task_uid_counter = 0;
 uint32_t task_event_counter = 0; // incremented on start/end
 
+static vm_region_range_t vm_ranges[] = {
+   [VM_KOBJ] = { .start = VM_START, .end = VM_END },
+   [VM_HEAP] = { .start = V_HEAP_START, .end = V_HEAP_END }
+};
+
 // can be swapped to after interrupt finishes
 bool task_can_be_swapped_to(int index) {
    if(index < 0 || index >= TOTAL_TASKS)
@@ -203,12 +208,16 @@ bool task_map_stack(task_state_t *task, int thread_no) {
    int slot = (dir == page_get_kernel_pagedir()) ? task->task_id : thread_no;
    task->v_stack_start = V_STACKS_START + slot*TASK_STACK_SIZE;
 
+   if(!process_alloc_vm_at(task->process, VM_STACK, task->v_stack_start, TASK_STACK_SIZE, VM_FLAG_WRITE, NULL)) // reserves the region - todo: dynamic sizing
+      return false;
+
    // setup program stack, already mallocd by create_task_entry, vmap to V_STACK_START for main thread
    for(uint32_t i = 1; i < TASK_STACK_SIZE/0x1000; i++) {
       if(!map(dir, task->stack_base + (i-1)*0x1000, task->v_stack_start + i*0x1000, 1, 1, 0)) {
          debug_printf("task_map_stack: couldn't map stack for task %i\n", task->task_id);
          for(uint32_t j = 1; j < i; j++)
             unmap(dir, task->v_stack_start + j*0x1000);
+         process_unmap_vm(task->process, task->v_stack_start);
          return false;
       }
    }
@@ -232,6 +241,8 @@ static void task_unmap_stack(task_state_t *task) {
       map(dir, guard, guard, 1, 1, 0);
    else
       map(dir, guard, guard, 0, 0, 0);
+
+   process_unmap_vm(task->process, task->v_stack_start);
 }
 
 bool setup_task_window(int index, bool focus, bool minimised) {
@@ -279,8 +290,9 @@ void task_discard_entry(int index) {
    process_t *process = tasks[index].process;
    if(!process) return;
 
-   if(process->prog_size != 0)
+   if(process->prog_size != 0 && process->page_dir == page_get_kernel_pagedir())
       kfree((void*)process->prog_start);
+   process_free_vm(process); // elf prog pages & regions
    if(process->page_dir != page_get_kernel_pagedir())
       free_page_dir(process->page_dir);
    process_detach_obj(process, END_STATUS_CREATE_FAILED);
@@ -380,7 +392,7 @@ static void end_process(registers_t *regs, process_t *process, int status) {
    task_reset_windows(main_thread->task_id);
 
    // free program memory
-   if(process->prog_size != 0)
+   if(process->prog_size != 0 && process->page_dir == page_get_kernel_pagedir())
       kfree((void*)process->prog_start);
 
    // free heap
@@ -403,12 +415,6 @@ static void end_process(registers_t *regs, process_t *process, int status) {
          swap_pagedir(page_get_kernel_pagedir());
    }
 
-   // free page dir
-   if(process->page_dir != page_get_kernel_pagedir())
-      free_page_dir(process->page_dir);
-   else // binary task - page dir persists, so undo main thread stack mapping
-      task_unmap_stack(main_thread);
-
    // free launch args
    free_launch_args(process->launch_args, process->launch_argc);
 
@@ -417,6 +423,12 @@ static void end_process(registers_t *regs, process_t *process, int status) {
       kfree(process->launch_handles);
 
    process_free_vm(process);
+
+   // free page dir
+   if(process->page_dir != page_get_kernel_pagedir())
+      free_page_dir(process->page_dir);
+   else // binary task - page dir persists, so undo main thread stack mapping
+      task_unmap_stack(main_thread);
 
    process_detach_obj(process, status);
 
@@ -651,8 +663,10 @@ int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle
    // map args
    if(args) {
       map_size(dir, (uint32_t)args, (uint32_t)args, sizeof(char*)*(argc+1), 1, 1, 0);
-      for(int i = 0; i < argc; i++)
+      for(int i = 0; i < argc; i++) {
+         if(!args[i]) continue;
          map_size(dir, (uint32_t)args[i], (uint32_t)args[i], strlen(args[i])+1, 1, 1, 0);
+      }
    }
    // map handles array
    map_size(dir, (uint32_t)handle_array, (uint32_t)handle_array, sizeof(handle_t)*handle_count, 1, 1, 0);
@@ -1325,8 +1339,8 @@ void free_launch_args(char **args, int argc) {
 int current_servicing_task = -1;
 
 bool task_addr_demand_paged(process_t *process, uint32_t addr) {
-   // check if addr is within demand paged regions (currently heap only)
-   return addr >= process->heap_start && addr < process->heap_end;
+   vm_region_t *region = process_find_vm(process, addr);
+   return region && (region->type == VM_HEAP || region->type == VM_SBRK); // within heap
 }
 
 bool task_demand_map(process_t *process, uint32_t addr) {
@@ -1338,8 +1352,13 @@ bool task_demand_map(process_t *process, uint32_t addr) {
       debug_printf("task_demand_map failed: 0x%h mapped type %i\n", addr, mapping);
       return false;
    }
-   uint8_t *page = kmalloc(PAGE_SIZE); // returns physical addr
+   vm_region_t *region = process_find_vm(process, addr);
+   bool from_reserve = region && region->type == VM_HEAP && region->reserved > 0;
+   if(from_reserve)
+      mem_unreserve(1);
+   uint8_t *page = page_alloc(PAGE_SIZE); // returns physical addr
    if(!page) {
+      if(from_reserve) mem_reserve(1);
       debug_printf("demand paging: system ran out of physical memory\n");
       return false;
    }
@@ -1348,9 +1367,12 @@ bool task_demand_map(process_t *process, uint32_t addr) {
    if(!map(process->page_dir, (uint32_t)page, addr, 1, 1, 0)) {
       debug_printf("demand paging: couldn't map 0x%h\n", addr);
       kfree(page);
+      if(from_reserve) mem_reserve(1);
       return false;
    }
    invlpg(addr);
+   if(from_reserve)
+      region->reserved--;
    return true;
 }
 
@@ -1608,7 +1630,7 @@ uint32_t process_map_kobj(process_t *process, kobj_ref_t *ref, int index) {
    uint32_t flags = (rw ? VM_FLAG_WRITE : 0)|(mapping.no_cache ? VM_FLAG_NO_CACHE : 0);
    uint32_t offset = mapping.paddr & PAGE_MASK;
    mapping.size = page_align_up(mapping.size + offset);
-   vm_region_t *region = process_alloc_vm(process, mapping.size, flags, inst);
+   vm_region_t *region = process_alloc_vm(process, VM_KOBJ, mapping.size, flags, inst);
    if(!region)
       return 0;
    int mapped = map_size(process->page_dir, mapping.paddr - offset, region->vaddr, mapping.size, 1, rw, mapping.no_cache);
@@ -1620,43 +1642,86 @@ uint32_t process_map_kobj(process_t *process, kobj_ref_t *ref, int index) {
    return region->vaddr + offset;
 }
 
-vm_region_t *process_alloc_vm(process_t *process, uint32_t size, uint32_t flags, kobj_inst_t *inst) {
+vm_region_t *process_alloc_vm(process_t *process, vm_region_type_t type, uint32_t size, uint32_t flags, kobj_inst_t *inst) {
    if(size == 0)
       return NULL;
 
    size = page_align_up(size);
 
-   uint32_t vmem = VM_START;
+   uint32_t range_start = vm_ranges[type].start;
+   uint32_t range_end = vm_ranges[type].end;
+
+   uint32_t vmem = range_start;
    vm_region_t *region = process->regions;
    vm_region_t *prev = NULL;
    while(region) {
-      if(region->vaddr - vmem >= size) {
-         // found gap at vmem
-         break;
-      }
-      vmem = region->vaddr + region->size;
+      if(region->vaddr >= vmem && region->vaddr - vmem >= size)
+         break; // found gap at vmem
+      if(region->vaddr + region->size > vmem)
+         vmem = region->vaddr + region->size;
       prev = region;
       region = region->next;
    }
 
    uint32_t end = vmem + size;
-   if(end < VM_START || end > VM_END)
+   if(end < range_start || end > range_end)
       return NULL;
    
    vm_region_t *new = kmalloc(sizeof(vm_region_t));
    if(!new)
       return NULL;
+   new->type = type;
    new->flags = flags;
    new->vaddr = vmem;
    new->size = size;
-   new->next = region;
    new->inst = inst;
-   kobj_add_ref(inst); // mapping holds a ref count even if handle is closed
+   new->reserved = 0;
+   new->next = region;
+   if(inst)
+      kobj_add_ref(inst); // mapping holds a ref count even if handle is closed
    if(prev) {
       prev->next = new;
    } else {
       process->regions = new;
    }
+   return new;
+}
+
+vm_region_t *process_alloc_vm_at(process_t *process, vm_region_type_t type, uint32_t vaddr, uint32_t size, uint32_t flags, kobj_inst_t *inst) {
+   if(size == 0 || (vaddr & PAGE_MASK)) // must be page aligned
+      return NULL;
+   size = page_align_up(size);
+   if(size == 0 || vaddr + size < vaddr) // overflow
+      return NULL;
+   uint32_t end = vaddr + size;
+
+   vm_region_t *region = process->regions;
+   vm_region_t *prev = NULL;
+   while(region && region->vaddr < end) {
+      if(region->vaddr + region->size > vaddr)
+         return NULL; // overlaps
+      prev = region;
+      region = region->next;
+   }
+
+   vm_region_t *new = kmalloc(sizeof(vm_region_t));
+   if(!new)
+      return NULL;
+   new->type = type;
+   new->flags = flags;
+   new->vaddr = vaddr;
+   new->size = size;
+   new->next = region;
+   new->inst = inst;
+   new->reserved = 0;
+   if(inst)
+      kobj_add_ref(inst); // mapping holds a ref count even if handle is closed
+   if(prev) {
+      prev->next = new;
+   } else {
+      process->regions = new;
+   }
+
    return new;
 }
 
@@ -1671,22 +1736,45 @@ vm_region_t *process_find_vm(process_t *process, uint32_t vaddr) {
    return NULL;
 }
 
+// cleanup
+static void process_free_vm_region(process_t *process, vm_region_t *region) {
+   if(region->reserved > 0)
+      mem_unreserve(region->reserved);
+   if(region->inst)
+      kobj_release_ref(region->inst);
+   if(region->type == VM_PROG || region->type == VM_HEAP) {
+      for(uint32_t i = 0; i < region->size; i += PAGE_SIZE) {
+         uint32_t v_addr = region->vaddr + i;
+         int r = page_checkmapping(process->page_dir, v_addr);
+         if(r == PAGE_USERRW || r == PAGE_USERREAD) {
+            // allocated page, free the physical memory
+            uint32_t paddr = page_getphysical(process->page_dir, v_addr);
+            if(paddr)
+               kfree((void*)paddr);
+         }
+      }
+   }
+   kfree(region);
+}
+
 bool process_unmap_vm(process_t *process, uint32_t vaddr) {
    vm_region_t *prev = NULL;
    vm_region_t *region = process->regions;
    while(region) {
       if(vaddr >= region->vaddr && vaddr - region->vaddr < region->size) {
          // found
-         process->no_allocated -= unmap_size(process->page_dir, region->vaddr, region->size);
-
-         kobj_release_ref(region->inst);
-
          if(prev)
             prev->next = region->next;
          else
             process->regions = region->next;
 
-         kfree(region);
+         vm_region_type_t r_type = region->type;
+         uint32_t r_vaddr = region->vaddr;
+         uint32_t r_size = region->size;
+         process_free_vm_region(process, region);
+         int sz = unmap_size(process->page_dir, r_vaddr, r_size);
+         if(r_type == VM_KOBJ)
+            process->no_allocated -= sz;
 
          return true;
       }
@@ -1700,9 +1788,8 @@ bool process_unmap_vm(process_t *process, uint32_t vaddr) {
 void process_free_vm(process_t *process) {
    vm_region_t *region = process->regions;
    while(region) {
-      kobj_release_ref(region->inst);
       vm_region_t *next = region->next;
-      kfree(region);
+      process_free_vm_region(process, region);
       region = next;
    }
 

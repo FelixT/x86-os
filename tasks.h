@@ -79,11 +79,27 @@ typedef enum {
 #define VM_FLAG_WRITE 1
 #define VM_FLAG_NO_CACHE 2
 
+typedef enum {
+   VM_KOBJ,
+   VM_HEAP,
+   VM_SBRK, // legacy heap
+   VM_STACK, // mem reserved for user stack
+   VM_PROG,
+   VM_RESERVED // reserved for kernel
+} vm_region_type_t;
+
+typedef struct vm_region_range_t {
+   uint32_t start;
+   uint32_t end;
+} vm_region_range_t;
+
 typedef struct vm_region_t {
    uint32_t vaddr;
-   kobj_inst_t *inst; // inst the mapping belongs to
+   vm_region_type_t type;
+   kobj_inst_t *inst; // inst the mapping belongs to (VM_KOBJ)
    uint32_t size;
    uint32_t flags;
+   int reserved; // pages counted in alloc_pages (mem_reserve) but not yet faulted in
    struct vm_region_t *next; // sorted by vaddr
 } vm_region_t;
 
@@ -121,7 +137,7 @@ typedef struct process_t {
 
    kobj_handle_t stdio[3]; // lazy allocated
    int no_allocated; // mapped pages (via process_map_kobj)
-   uint32_t heap_start; // heap/end of ds (vmem location)
+   uint32_t heap_start; // legacy - used for sbrk
    uint32_t heap_end; // 'break point'
 
    char **launch_args; // todo: store on stack
@@ -262,7 +278,8 @@ bool process_copy_stdio(process_t *send_process, process_t *receive_process, kob
 kobj_handle_t get_process_stdio(process_t *process, int fd);
 kobj_handle_t process_resolve_handle(process_t *process, kobj_handle_t h);
 
-vm_region_t *process_alloc_vm(process_t *process, uint32_t size, uint32_t flags, kobj_inst_t *inst);
+vm_region_t *process_alloc_vm(process_t *process, vm_region_type_t type, uint32_t size, uint32_t flags, kobj_inst_t *inst);
+vm_region_t *process_alloc_vm_at(process_t *process, vm_region_type_t type, uint32_t vaddr, uint32_t size, uint32_t flags, kobj_inst_t *inst);
 bool process_unmap_vm(process_t *process, uint32_t vaddr);
 void process_free_vm(process_t *process);
 vm_region_t *process_find_vm(process_t *process, uint32_t vaddr);

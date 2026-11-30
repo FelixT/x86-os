@@ -42,6 +42,8 @@
 #define VM_END 0xC0000000
 
 #define V_STACKS_START 0xC0000000 // program stack for each mapped to known location (V_STACKS_START+i*TASK_STACK_SIZE)
+#define V_HEAP_START 0xD0000000
+#define V_HEAP_END 0xF0000000
 
 typedef enum {
    MEM_FREE,
@@ -61,5 +63,7 @@ void *resize(uint32_t offset, int oldsize, int newsize);
 void memcpy_fast(void *dest, const void *src, size_t bytes);
 int allocated_blocks();
 uint32_t *memory_get_bitmap();
+bool mem_reserve(int pages);
+void mem_unreserve(int pages);
 
 #endif
