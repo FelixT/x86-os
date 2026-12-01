@@ -192,7 +192,7 @@ netdev_t *rtl_init() {
    for(int i = 0; i < 4; i++)
       *(volatile uint32_t*)(io + RTL_TSAD0 + i*4) = (uint32_t)tx_dma_phys[i];
 
-   *(volatile uint16_t*)(io+RTL_IMR) = 0; // disable interrupts (use polling)
+   *(volatile uint16_t*)(io+RTL_IMR) = 0; // disable interrupts until enable_int()
 
    *(volatile uint32_t*)(io+RTL_RCR) = 0xf | (1 << 7); // set 'receive' config AB+AM+APM+AAP + WRAP (ensure rx mem is continuous - requires padding)
 

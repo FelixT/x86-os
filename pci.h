@@ -6,9 +6,17 @@
 
 typedef struct process_t process_t;
 
+typedef enum {
+   PCI_BAR_NONE,
+   PCI_BAR_MEM, // can be mapped
+   PCI_BAR_IO, // bar holds a port number
+   PCI_BAR_MEM64_HI // bar holds highest bits of 64bit addr
+} pci_bar_type_t;
+
 typedef struct pci_device_bar_t {
    uint32_t bar;
    int size;
+   pci_bar_type_t type;
 } pci_device_bar_t;
 
 typedef struct pci_device_t {

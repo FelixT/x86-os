@@ -93,10 +93,11 @@ static void pci_set_intx(pci_device_t *device, bool enable) {
 
 // map device
 bool pci_map(kobj_inst_t *inst, int index, kobj_mapping_t *mapping) {
-   if(index != 1) return false; // currently only supports BAR1
+   if(index < 0 || index >= 6) return false;
    pci_device_t *device = inst->data;
 
    pci_device_bar_t *bar = &device->bars[index];
+   if(bar->type != PCI_BAR_MEM) return false;
    mapping->paddr = bar->bar;
    mapping->size = bar->size;
    mapping->no_cache = 1;
@@ -159,6 +160,7 @@ kobj_handle_t pci_connect(process_t *process, uint16_t vendor, uint16_t device_i
    for(int i = 0; i < 6; i++) {
       device->bars[i].bar = 0;
       device->bars[i].size = 0;
+      device->bars[i].type = PCI_BAR_NONE;
    }
 
    // get interrupt
@@ -181,10 +183,23 @@ kobj_handle_t pci_connect(process_t *process, uint16_t vendor, uint16_t device_i
    pci_config_write32(device->bus, device->slot, device->func, 0x04, cmd & ~(PCI_CMD_IO | PCI_CMD_MMIO));
 
    // get BARs
+   bool upper_half = false; // previous bar was the low half of a 64-bit memory bar
    for(int i = 0; i < 6; i++) {
       pci_device_bar_t *bar = &device->bars[i];
       uint8_t off = 0x10 + 0x4*i;
       uint32_t raw = pci_config_read32(device->bus, device->slot, device->func, off);
+
+      if(upper_half) {
+         // upper address of previous bar
+         upper_half = false;
+         bar->type = PCI_BAR_MEM64_HI;
+         if(raw != 0) {
+            debug_printf("pci_connect: bar %i above mem limit\n", i-1);
+            device->bars[i-1].type = PCI_BAR_NONE;
+         }
+         continue;
+      }
+
       uint32_t mask = (raw & 0x1) ? ~0x3u : ~0xFu; // io vs memory bar flag bits
       bar->bar = raw & mask;
 
@@ -201,6 +216,15 @@ kobj_handle_t pci_connect(process_t *process, uint16_t vendor, uint16_t device_i
          bar->bar = 0;
       }
       bar->size = size;
+
+      if(size == 0)
+         bar->type = PCI_BAR_NONE;
+      else if(raw & 0x1)
+         bar->type = PCI_BAR_IO;
+      else
+         bar->type = PCI_BAR_MEM;
+      if(!(raw & 0x1) && ((raw >> 1) & 0x3) == 0x2) // 64bit mem bar, next is upper half addr
+         upper_half = true;
    }
 
    // create kobj

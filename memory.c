@@ -31,7 +31,7 @@ void memory_init() {
    kalloc_init(&mem64_cache, 4, 64);
    kalloc_init(&mem128_cache, 4, 128);
    kalloc_init(&mem256_cache, 4, 256);
-   kalloc_init(&mem512_cache, 4, 512);
+   kalloc_init(&mem512_cache, 16, 512); // 16 aligned for fpu buffer
 }
 
 static inline bool valid_block(int block) {

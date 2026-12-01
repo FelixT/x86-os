@@ -579,8 +579,16 @@ bool fat_new_file(char *path) {
    strsplit_last(parentpath, filenamefull, path, '/');
    if(strequ(parentpath, ""))
       strcpy(parentpath, "/");
-   if(strlen(filenamefull) > 11) {
+   int len = strlen(filenamefull);
+   if(len > 12) {
       debug_printf("Filename '%s' too long\n", filenamefull);
+      return false;
+   }
+   char *dotp = strchr(filenamefull, '.');
+   int base = dotp ? dotp - filenamefull : len;
+   int ext  = dotp ? len - base - 1 : 0;
+   if(base == 0 || base > 8 || ext > 3) {
+      debug_printf("Invalid filename '%s'\n", filenamefull);
       return false;
    }
    strtoupper(filenamefull);

@@ -56,6 +56,21 @@ static inline void wbinvd() {
    asm volatile("wbinvd" ::: "memory");
 }
 
+static inline uint32_t read_cr0() {
+   uint32_t val;
+   asm volatile("mov %%cr0, %0" : "=r" (val));
+   return val;
+}
+
+static inline void set_cr0(uint32_t val) {
+   asm volatile("mov %0, %%cr0" :: "r" (val));
+}
+
+// write protection
+static inline void setup_wp() {
+   set_cr0(read_cr0()|0x10000);
+}
+
 static inline uint32_t read_cr2() {
    uint32_t addr;
    asm volatile("mov %%cr2, %0" : "=r" (addr));

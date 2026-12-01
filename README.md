@@ -4,7 +4,7 @@ custom 32-bit x86 OS project in C, NASM, C++
 
 <img width="49%" src="https://felixt.github.io/img/OS8.png">
 
-targets i686 (FPU/SMP not required)
+targets i686 (single core)
 
 ### features
 
@@ -76,7 +76,8 @@ Per task program stack (vmem): 0xC0000000 + slot * 0x4000, slot is the thread nu
 
 Per process VM regions (vmem): 0xA0000000 - 0xC0000000. Shared memory, DMA buffers & PCI devices (MMIO) are mapped here via handles.
 
-MMIO memory vmapped to each process: 0xB0000000 - 0xC0000000
+Per process anonymous memory (`vm_alloc`, vmem): 0xD0000000 - 0xF0000000, demand paged.
+
 
 #### kernel
 

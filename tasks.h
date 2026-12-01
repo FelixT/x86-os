@@ -167,6 +167,8 @@ typedef struct task_state_t {
    uint32_t v_stack_start; // vaddr
    uint32_t kernel_stack_top; // phys address (identity mapped)
    uint32_t kernel_esp; // kernel stack pointer (0 if not parked in kernel)
+   uint8_t *fpu_save; // lazily allocated 512 byte region for fxsave
+   uint8_t *routine_return_fpu_save; // lazy allocated
    registers_t registers;
    registers_t routine_return_regs;
    void *checkcmd_buffer;

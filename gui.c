@@ -4,6 +4,7 @@
 #include "font.h"
 #include "events.h"
 #include "lib/string.h"
+#include "fpu.h"
 
 extern int videomode;
 
@@ -150,6 +151,7 @@ void gui_init_complete() {
    getSelectedWindow()->active = false;
    setSelectedWindowIndex(-1);
 
+   fpu_enable();
    tasks_init();
 }
 

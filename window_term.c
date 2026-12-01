@@ -236,6 +236,7 @@ void term_cmd_help() {
    window_term_printf("  PCI, TASKI <task>, CHANNELS\n");
    window_term_printf("  SIGNAL <port> <flag>\n");
    window_term_printf("  HANDLES <task>, REGIONS <task>\n");
+   window_term_printf("  TIME\n");
 }
 
 void term_cmd_clear(gui_window_t *selected) {

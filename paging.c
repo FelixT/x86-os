@@ -127,17 +127,17 @@ page_dir_entry_t *new_page(void *process) {
 
    // identity map kernel binary
    for(uint32_t i = KERNEL_START/0x1000; i < KERNEL_END/0x1000; i++)
-      ok &= map(dir, i*0x1000, i*0x1000, 0, 0, 0);
+      ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, KERNEL_START, KERNEL_END - KERNEL_START, 0, NULL) != NULL; // reserve
 
    // identity map heap for kernel
    for(uint32_t i = HEAP_KERNEL/0x1000; i < HEAP_KERNEL_END/0x1000; i++)
-      ok &= map(dir, i*0x1000, i*0x1000, 0, 0, 0);
+      ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_KERNEL, HEAP_KERNEL_END - HEAP_KERNEL, 0, NULL) != NULL; // reserve
 
    // identity map framebuffer
    for(uint32_t i = (uint32_t)gui_get_framebuffer()/0x1000; i < ((uint32_t)gui_get_framebuffer()+gui_get_framebuffer_size()+0xFFF)/0x1000; i++)
-      ok &= map(dir, i*0x1000, i*0x1000, 0, 0, 0);
+      ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
    page_set_memtype(dir, (uint32_t)gui_get_framebuffer(), gui_get_framebuffer_size(), 1); // use write combining
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, (uint32_t)gui_get_framebuffer(), gui_get_framebuffer_size(), 0, NULL) != NULL; // reserve
 
@@ -291,6 +291,7 @@ void mtrr_print() {
 void page_init() {
 
    mem_init();
+   setup_wp();
 
    // set up kernel page and switch to it
    page_dir = new_page(NULL);
@@ -301,10 +302,10 @@ void page_init() {
 
    // map kernel stack
    for(uint32_t i = KSTACK_START/0x1000; i < TOS_KERNEL/0x1000; i++)
-      map(page_dir, i*0x1000, i*0x1000, 0, 0, 0);
+      map(page_dir, i*0x1000, i*0x1000, 0, 1, 0);
    // map double fault stack
    for(uint32_t i = KSTACK_DF_START/0x1000; i < KSTACK_DF_TOS/0x1000; i++)
-      map(page_dir, i*0x1000, i*0x1000, 0, 0, 0);
+      map(page_dir, i*0x1000, i*0x1000, 0, 1, 0);
 
    // this page is used for the idle process which needs heap to not crash
    for(uint32_t i = HEAP_KERNEL/0x1000; i < HEAP_KERNEL_END/0x1000; i++)

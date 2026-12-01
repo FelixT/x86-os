@@ -11,6 +11,7 @@
 #include "window_popup.h"
 #include "tasks.h"
 #include "cpu.h"
+#include "fpu.h"
 
 extern void* isr_stub_table[];
 extern void* irq_stub_table[];
@@ -552,6 +553,9 @@ void err_exception_handler(int int_no, registers_t *regs) {
    if(videomode == 0) return; // cli
 
    // https://wiki.osdev.org/Exceptions
+
+   if(int_no == 7 && fpu_handler())
+      return;
 
    if(int_no == 14 && page_fault_handle())
       return;

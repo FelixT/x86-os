@@ -10,6 +10,7 @@
 #include "futex.h"
 #include "cpu.h"
 #include "gdt.h"
+#include "fpu.h"
 
 task_state_t *tasks;
 static int saved_task = -1; // task at start of interrupt
@@ -195,6 +196,8 @@ int create_task_entry(int index, uint32_t entry, uint32_t size, bool privileged,
    tasks[index].kernel_esp = 0;
    tasks[index].ticks = 0;
    tasks[index].allow_irq = false;
+   tasks[index].fpu_save = NULL;
+   tasks[index].routine_return_fpu_save = NULL;
    
    tasks[index].registers.eip = entry;
    tasks[index].process->no_threads++;
@@ -240,7 +243,7 @@ static void task_unmap_stack(task_state_t *task) {
    if(dir == page_get_kernel_pagedir())
       map(dir, guard, guard, 1, 1, 0);
    else
-      map(dir, guard, guard, 0, 0, 0);
+      map(dir, guard, guard, 0, 1, 0);
 
    process_unmap_vm(task->process, task->v_stack_start);
 }
@@ -368,7 +371,7 @@ void task_reset_windows(int task) {
 // heap page returned back to kernel only access (set in new_page)
 void unshare_heap_page(page_dir_entry_t *dir, uint32_t addr) {
    addr = page_align_down(addr);
-   map(dir, addr, addr, 0, 0, 0);
+   map(dir, addr, addr, 0, 1, 0);
 }
 
 // hacky but less hacky than having task clean this up
@@ -483,6 +486,9 @@ static end_result_t end_task_helper(task_state_t *task, registers_t *regs, int s
 
    // free task event queue
    free_event_queue(task);
+
+   // release saved fpu state
+   fpu_cleanup(task);
 
    if(task->process->threads[0] == task) {
       // main thread, terminate entire process
@@ -740,6 +746,7 @@ void switch_task(registers_t *regs, bool resume) {
 
    if(old_task != current_task) {
       tss_start.esp0 = tasks[current_task].kernel_stack_top;
+      fpu_task_switch(task);
 
       // save registers
       tasks[old_task].registers = *regs;
@@ -785,6 +792,7 @@ bool switch_to_task(int index, registers_t *regs) {
 
    if(current_task != old_task) {
       tss_start.esp0 = tasks[current_task].kernel_stack_top;
+      fpu_task_switch(&tasks[current_task]);
 
       // save registers
       tasks[old_task].registers = *regs;
@@ -802,6 +810,7 @@ void switch_from_user(registers_t *regs, int index) {
    tasks[current_task].registers = *regs;
    current_task = index;
    tss_start.esp0 = next->kernel_stack_top;
+   fpu_task_switch(next);
    if(next->process->page_dir != page_get_current())
       swap_pagedir(next->process->page_dir);
 
@@ -837,6 +846,7 @@ bool kernel_yield_to_parking(int next_index) {
 
    current_task = next_index;
    tss_start.esp0 = next->kernel_stack_top;
+   fpu_task_switch(next);
    
    if(next->process->page_dir != page_get_current())
       swap_pagedir(next->process->page_dir);
@@ -848,6 +858,7 @@ bool kernel_yield_to_parking(int next_index) {
          // undo swap
          current_task = cur->task_id;
          tss_start.esp0 = cur->kernel_stack_top;
+         fpu_task_switch(cur);
          if(cur->process->page_dir != page_get_current())
             swap_pagedir(cur->process->page_dir);
          return false; // no yield
@@ -1045,12 +1056,15 @@ bool task_execute_subroutine(registers_t *regs, task_event_type_t type, uint32_t
       return false;
    }
    
-   tasks[current_task].routine = type;
-   tasks[current_task].checkcmd_buffer = type == E_CHECKCMD ? (void*)args[0] : NULL;
+   task_state_t *task = get_current_task_state();
+   // save fpu state
+   fpu_save_routine(task);
+
+   task->routine = type;
+   task->checkcmd_buffer = type == E_CHECKCMD ? (void*)args[0] : NULL;
 
    // save registers
-
-   tasks[current_task].routine_return_regs = *regs;
+   task->routine_return_regs = *regs;
 
    regs->useresp -= size;
 
@@ -1215,26 +1229,31 @@ bool task_call_subroutine(registers_t *regs, task_state_t *task, task_event_type
 }
 
 void task_subroutine_end(registers_t *regs) {
+   task_state_t *task = get_current_task_state();
+
    // restore registers
-   if(tasks[current_task].routine == E_NONE)
+   if(task->routine == E_NONE)
       return;
 
-   *regs = tasks[current_task].routine_return_regs;
+   // restore regs
+   *regs = task->routine_return_regs;
+   // restore fpu state
+   fpu_restore_routine(task);
 
-   if(tasks[current_task].routine == E_CHECKCMD)
-      cleanup_checkcmd_args(tasks[current_task].process, tasks[current_task].checkcmd_buffer);
-   tasks[current_task].checkcmd_buffer = NULL;
+   if(task->routine == E_CHECKCMD)
+      cleanup_checkcmd_args(task->process, task->checkcmd_buffer);
+   task->checkcmd_buffer = NULL;
 
-   tasks[current_task].routine = E_NONE;
+   task->routine = E_NONE;
 
    // check for any other queued events and run if there are
    task_execute_queued_subroutine(regs, current_task);
 
    // queue notifications that were dropped while event queue was full
-   if(&tasks[current_task] == tasks[current_task].process->threads[0])
-      msg_retry_notifications(tasks[current_task].process);
+   if(task == task->process->threads[0])
+      msg_retry_notifications(task->process);
 
-   if(tasks[current_task].paused) {
+   if(task->paused) {
       switch_task(regs, false); // yield
    }
 }

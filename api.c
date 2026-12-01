@@ -31,6 +31,7 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_END_TASK] = &api_end_task,
    [API_WM_OVERRIDE] = &api_wm_override,
    [API_END_SUBROUTINE] = &api_end_subroutine,
+   [API_GET_DATE] = &api_get_date,
    [API_RETURN_WINDOW_WIDTH] = &api_return_window_width,
    [API_RETURN_WINDOW_HEIGHT] = &api_return_window_height,
    [API_SET_WINDOW_SETTING] = &api_set_window_setting,
@@ -1639,6 +1640,18 @@ void api_close(registers_t *regs) {
 void api_get_time(registers_t *regs) {
    // OUT: ebx - seconds since midnight
    regs->ebx = get_seconds();
+}
+
+void api_get_date(registers_t *regs) {
+   // OUT: ebx - day
+   // OUT: ecx - month
+   // OUT: edx - year
+   // OUT: esi - weekday
+   time_t t = get_time();
+   regs->ebx = t.day;
+   regs->ecx = t.month;
+   regs->edx = t.year;
+   regs->esi = t.weekday;
 }
 
 void api_futex_wait(registers_t *regs) {

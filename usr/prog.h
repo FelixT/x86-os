@@ -850,6 +850,27 @@ static inline uint32_t get_time() {
    return time;
 }
 
+typedef struct date_t {
+   uint8_t day;
+   uint8_t month;
+   uint8_t year;
+   uint8_t weekday;
+} date_t;
+
+static inline date_t get_date() {
+   date_t d;
+   asm volatile(
+      "int $0x30"
+      : "=b" (d.day),
+      "=c" (d.month),
+      "=d" (d.year),
+      "=S" (d.weekday)
+      : "a" (API_GET_DATE)
+      : "cc", "memory"
+   );
+   return d;
+}
+
 static inline int futex_wait(void *addr, uint32_t expected) {
    int result;
    asm volatile(

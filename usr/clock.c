@@ -5,8 +5,8 @@
 #include "lib/ui/ui_mgr.h"
 #include "lib/ui/ui_label.h"
 
-surface_t s;
-ui_mgr_t *ui;
+static surface_t s;
+static ui_mgr_t *ui;
 
 void resize() {
    s = get_surface();
@@ -16,7 +16,7 @@ void resize() {
 }
 
 void _start() {
-   set_window_size(160, 25, -1);
+   set_window_size(160, 42, -1);
    set_window_position(get_surface_w(-2).width - 162, 10, -1);
    set_window_title("Clock");
 
@@ -45,6 +45,10 @@ void _start() {
    get_label(second_label)->filled = true;
    ui_add(ui, second_label);
 
+   wo_t *date_label = create_label(5, 24, 150, 14, "dd/mm/yy");
+   get_label(date_label)->bordered = false;
+   ui_add(ui, date_label);
+
    uint32_t last_seconds = -1;
 
    while(true) {
@@ -56,6 +60,7 @@ void _start() {
          sleep(200);
          continue;
       }
+      bool new_day = (last_seconds == -1) || (seconds < last_seconds);
       last_seconds = seconds;
 
       bool leading = hours < 10;
@@ -67,6 +72,11 @@ void _start() {
       leading = seconds < 10;
       if(leading) get_label(second_label)->label[0] = '0';
       uinttostr(seconds, get_label(second_label)->label + leading);
+
+      if(new_day) {
+         date_t date = get_date();
+         sprintf(get_label(date_label)->label, "%s%i/%s%i/%s%i", date.day<10?"0":"", date.day, date.month<10?"0":"", date.month, date.year<10?"0":"", date.year);
+      }
 
       ui_redraw(ui);
       sleep(200);
