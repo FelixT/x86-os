@@ -15,6 +15,7 @@
 #include "msg.h"
 #include "fs.h"
 #include "time.h"
+#include "memory.h"
 
 // default terminal behaviour
 // implement kernel mode terminal for debugging
@@ -329,7 +330,7 @@ void term_cmd_test() {
    
    window_term_printf("\nKernel: 0x%h - 0x%h <size 0x%h>", KERNEL_START, KERNEL_END, KERNEL_END - KERNEL_START);
    window_term_printf("\nKernel stack 0x%h - 0x%h <size 0x%h>", KSTACK_START, TOS_KERNEL, TOS_KERNEL - KSTACK_START);
-   window_term_printf("\nHeap 0x%h - 0x%h <size 0x%h>", HEAP_KERNEL, HEAP_KERNEL_END, HEAP_KERNEL_END - HEAP_KERNEL);
+   window_term_printf("\nHeap 0x%h - 0x%h <size 0x%h>", HEAP_KERNEL, HEAP_KERNEL+get_block_count()*PAGE_SIZE, get_block_count()*PAGE_SIZE);
    window_term_printf("\nFramebuffer 0x%h - 0x%h <size 0x%h>", framebuffer, framebuffer + gui_get_framebuffer_size(), gui_get_framebuffer_size());
 }
 
@@ -376,12 +377,20 @@ void term_cmd_mem(char *arg) {
       int offset = (arg[0]-'0')*256;
       window_term_printf("Start %i / 0x%h\n", offset, HEAP_KERNEL+offset*PAGE_SIZE);
 
-      for(int i = offset; i < offset+256 && i < KERNEL_HEAP_SIZE/PAGE_SIZE; i++) {
-         bool alloc = (memory_get_bitmap()[i/32] >> (i%32)) & 0x1;
-         window_term_printf("%c", alloc?'1':'0');
+      for(int i = offset; i < offset+256 && i < get_block_count(); i++) {
+         mem_type_t type = (mem_type_t)memory_get_status()[i];
+         char c = ' ';
+         switch(type) {
+            case MEM_FREE: c = 'F'; break;
+            case MEM_SLAB: c = 'S'; break;
+            case MEM_HEAP: c = 'H'; break;
+            case MEM_HEAPCONT: c = 'C'; break;
+            case MEM_RESERVE: c = 'R'; break;
+         }
+         window_term_printf("%c", c);
       }
    } else {
-      window_term_printf("%i/%i pages (%i kb / %i kb) allocated\n", allocated_blocks(), KERNEL_HEAP_SIZE/PAGE_SIZE, allocated_blocks()*PAGE_SIZE/1000, KERNEL_HEAP_SIZE/PAGE_SIZE*PAGE_SIZE/1000);
+      window_term_printf("%i/%i pages (%i kb / %i kb) allocated\n", get_allocated_blocks(), get_block_count(), get_allocated_blocks()*PAGE_SIZE/1000, get_block_count()*PAGE_SIZE/1000);
    }
 }
 

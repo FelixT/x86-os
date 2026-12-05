@@ -36,8 +36,8 @@ tss_end:
 global df_tss_start
 df_tss_start:
    dd 0
-   dd 0x168000 ; esp0, kernel stack pointer
-   dd DATA_SEG ; ss0, kernel stack segment
+   dd 0x168000 ; esp0, kernel df stack pointer
+   dd DATA_SEG ; ss0, kernel df stack segment
    dd 0
    dd 0
    dd 0

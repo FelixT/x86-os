@@ -10,14 +10,18 @@ extern "C" {
 #include "registers_t.h"
 #include "ata.h"
 #include "pci.h"
+#include "com.h"
 
 extern void gdt_flush();
 extern void tss_flush();
 }
 
+extern uint32_t e820_table_boot;
+
 void cmain_gui_init() {
+   com_init();
    idt_init();
-   memory_init();
+   memory_init((e820_entry_t*)e820_table_boot);
    gui_init();
    tasks_alloc();
    tss_init();

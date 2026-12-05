@@ -1,4 +1,5 @@
-; the main kernel code in 32bit, protected mode
+; bootloader 1 - start code after jumping to 32-bit protected mode
+; sets up state and jumps to cboot (the loader in C)
 
 VIDEO_MEMORY equ 0xb8000
 WHITE_ON_BLACK equ 0x0f

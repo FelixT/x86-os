@@ -161,10 +161,9 @@ void gui_init(void) {
    //gui_bg = COLOUR_CYAN;
    gui_bg = COLOUR_BLACK;
 
-   extern uintptr_t surface_boot;
+   extern uint32_t surface_boot;
    memcpy(&surface, (void*)surface_boot, sizeof(surface_t));
    main_surface = surface;
-
    draw_buffer = (uint16_t*)kmalloc(sizeof(uint16_t) * surface.width * surface.height);
    font_letter = (int*)kmalloc(PAGE_SIZE);
 

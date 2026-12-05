@@ -11,6 +11,7 @@
 #include "font.h"
 #include "surface_t.h"
 #include "memory.h"
+#include "com.h"
 
 extern uint8_t videomode;
 
@@ -18,6 +19,7 @@ surface_t surface;
 
 int size = KERNEL_SIZE;
 
+extern uint8_t e820_table[128*20];
 extern uint8_t vbe_mode_info_structure[256];
 
 int gui_font_y = 5;
@@ -97,7 +99,9 @@ void kernel_panic() {
 }
 
 void cboot() {
-   memory_init();
+   com_init();
+   e820_entry_t *e820_info = (e820_entry_t*)(&e820_table);
+   memory_init(e820_info);
 
    vbe_mode_info_t *vbe_info = (vbe_mode_info_t*)(&vbe_mode_info_structure);
    // setup text
@@ -132,7 +136,7 @@ void cboot() {
       while(true) {} // hang
    }
    cboot_printf("Loaded at 0x%h", bytes);
-   cboot_printf("Allocated %i/%i", allocated_blocks(), KERNEL_HEAP_SIZE/PAGE_SIZE);
+   cboot_printf("Allocated %i/%i", get_allocated_blocks(), get_block_count());
 
    cboot_printf("Copying to 0x%h", KERNEL_START);
    memcpy_fast((void*)KERNEL_START, bytes, size);
@@ -142,24 +146,28 @@ void cboot() {
 
    cboot_printf("Jumping");
    
-   // set videomode in eax, read in cmain
+   // pass parameters to kernel (start_32/cmain)
    if(videomode) {
       asm volatile(
-         "movl $1, %%ecx\n\t" // videomode = 1
-         "movl %0, %%edx\n\t" // surface ptr
-         "jmp *%1\n\t"
+         "movl $1, %%eax\n\t" // videomode = 1
+         "movl %0, %%ebx\n\t" // surface ptr
+         "movl %1, %%ecx\n\t" // e820_table/memory table ptr
+         "jmp *%2\n\t"
          :
-         : "r" (&surface), "r" ((void*)KERNEL_START)
-         : "%ecx", "%edx"
+         : "r" (&surface), "r" (&e820_table),
+         "r" ((void*)KERNEL_START)
+         : "%eax", "%ebx", "%ecx"
       );
    } else {
       asm volatile(
-         "movl $0, %%ecx\n\t" // videomode = 0
-         "movl %0, %%edx\n\t" // surface ptr
-         "jmp *%1\n\t"
+         "movl $0, %%eax\n\t" // videomode = 0
+         "movl %0, %%ebx\n\t" // surface ptr
+         "movl %1, %%ecx\n\t" // e820_table/memory table ptr
+         "jmp *%2\n\t"
          :
-         : "r" (&surface), "r" ((void*)KERNEL_START)
-         : "%ecx", "%edx"
+         : "r" (&surface), "r" (&e820_table),
+         "r" ((void*)KERNEL_START)
+         : "%eax", "%ebx", "%ecx"
       );
    }
 

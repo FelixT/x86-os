@@ -60,7 +60,7 @@ void _start() {
          sleep(200);
          continue;
       }
-      bool new_day = (last_seconds == -1) || (seconds < last_seconds);
+      bool new_day = (last_seconds == (uint32_t)-1) || (seconds < last_seconds);
       last_seconds = seconds;
 
       bool leading = hours < 10;

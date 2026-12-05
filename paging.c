@@ -126,20 +126,27 @@ page_dir_entry_t *new_page(void *process) {
    bool ok = true;
 
    // identity map kernel binary
-   for(uint32_t i = KERNEL_START/0x1000; i < KERNEL_END/0x1000; i++)
+   for(int i = KERNEL_START/0x1000; i < KERNEL_END/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, KERNEL_START, KERNEL_END - KERNEL_START, 0, NULL) != NULL; // reserve
 
-   // identity map heap for kernel
-   for(uint32_t i = HEAP_KERNEL/0x1000; i < HEAP_KERNEL_END/0x1000; i++)
+   // identity map heap allocator for kernel
+   for(int i = HEAP_ALLOCATOR/0x1000; i < HEAP_ALLOCATOR_END/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
-   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_KERNEL, HEAP_KERNEL_END - HEAP_KERNEL, 0, NULL) != NULL; // reserve
+   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_ALLOCATOR, HEAP_ALLOCATOR_END - HEAP_ALLOCATOR, 0, NULL) != NULL; // reserve
+
+   // identity map heap for kernel
+   for(int i = HEAP_KERNEL/0x1000; i < (HEAP_KERNEL+get_block_count()*PAGE_SIZE)/0x1000; i++)
+      ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
+   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_KERNEL, get_block_count()*PAGE_SIZE, 0, NULL) != NULL; // reserve
 
    // identity map framebuffer
-   for(uint32_t i = (uint32_t)gui_get_framebuffer()/0x1000; i < ((uint32_t)gui_get_framebuffer()+gui_get_framebuffer_size()+0xFFF)/0x1000; i++)
+   uint32_t fb_start = page_align_down((uint32_t)gui_get_framebuffer());
+   uint32_t fb_end = page_align_up((uint32_t)gui_get_framebuffer() + gui_get_framebuffer_size());
+   for(int i = (int)(fb_start/PAGE_SIZE); i < (int)(fb_end/0x1000); i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
-   page_set_memtype(dir, (uint32_t)gui_get_framebuffer(), gui_get_framebuffer_size(), 1); // use write combining
-   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, (uint32_t)gui_get_framebuffer(), gui_get_framebuffer_size(), 0, NULL) != NULL; // reserve
+   page_set_memtype(dir, fb_start, fb_end - fb_start, 1); // use write combining
+   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, fb_start, fb_end - fb_start, 0, NULL) != NULL; // reserve
 
    if(!ok) {
       debug_printf("new_page: incomplete kernel mapping, discarding page dir\n");
@@ -301,14 +308,13 @@ void page_init() {
    df_tss_start.cr3 = (uint32_t)((uint8_t*)page_dir - V_KERNEL_OFFSET);
 
    // map kernel stack
-   for(uint32_t i = KSTACK_START/0x1000; i < TOS_KERNEL/0x1000; i++)
+   for(int i = KSTACK_START/0x1000; i < TOS_KERNEL/0x1000; i++)
       map(page_dir, i*0x1000, i*0x1000, 0, 1, 0);
    // map double fault stack
-   for(uint32_t i = KSTACK_DF_START/0x1000; i < KSTACK_DF_TOS/0x1000; i++)
+   for(int i = KSTACK_DF_START/0x1000; i < KSTACK_DF_TOS/0x1000; i++)
       map(page_dir, i*0x1000, i*0x1000, 0, 1, 0);
-
-   // this page is used for the idle process which needs heap to not crash
-   for(uint32_t i = HEAP_KERNEL/0x1000; i < HEAP_KERNEL_END/0x1000; i++)
+   // map heap for kernel (user mapping required to not break prog1/2)
+   for(int i = HEAP_KERNEL/0x1000; i < (HEAP_KERNEL+get_block_count()*PAGE_SIZE)/0x1000; i++)
       map(page_dir, i*0x1000, i*0x1000, 1, 1, 0);
 
    swap_pagedir(page_dir);

@@ -3,16 +3,18 @@
 #include "memory.h"
 #include "gui.h"
 #include "kalloc.h"
+#include "com.h"
+#include "lib/string.h"
+#include "lib/maths.h"
 
 // page/'block' allocator
-
-#define BLOCK_COUNT (KERNEL_HEAP_SIZE/PAGE_SIZE)
 
 int head = 0; // block num of first free entry
 int alloc_pages = 0; // includes reserved
 
-uint32_t block_bitmap[BLOCK_COUNT/32];
-uint8_t mem_status[BLOCK_COUNT]; // mem_type_t
+int block_count;
+uint32_t *block_bitmap = (uint32_t*)HEAP_ALLOCATOR; // array length block_count/32
+uint8_t *mem_status = (uint8_t*)(HEAP_ALLOCATOR_STATUS); // array length block_count
 
 kcache_t mem16_cache; // 16 bytes
 kcache_t mem32_cache;
@@ -21,10 +23,9 @@ kcache_t mem128_cache;
 kcache_t mem256_cache;
 kcache_t mem512_cache;
 
-void memory_init() {
-   // set all to unallocated
-   memset(block_bitmap, 0, sizeof(uint32_t)*(BLOCK_COUNT/32));
-   memset(mem_status, MEM_FREE, BLOCK_COUNT);
+static void memory_unreserve(uint32_t offset, int bytes);
+
+void memory_init(e820_entry_t *e820_table) {
    // setup caches
    kalloc_init(&mem16_cache, 4, 16);
    kalloc_init(&mem32_cache, 4, 32);
@@ -32,10 +33,60 @@ void memory_init() {
    kalloc_init(&mem128_cache, 4, 128);
    kalloc_init(&mem256_cache, 4, 256);
    kalloc_init(&mem512_cache, 16, 512); // 16 aligned for fpu buffer
+
+   uint32_t usable_end = HEAP_KERNEL;
+
+   // check mem
+   char buf[512];
+   for(int i = 0; i < 128; i++) {
+      e820_entry_t *entry = &e820_table[i];
+      if(entry->type == 0) break; // end of table
+      sprintf(buf, "e820 entry %i: 0x%h-0x%h, type %i\n", i, entry->base_addr_low, entry->base_addr_low+entry->length_low, entry->type);
+      com_write(buf);
+      if(entry->base_addr_high != 0 || entry->length_high != 0) continue; // skip 64bit mem
+      uint32_t start = entry->base_addr_low;
+      uint32_t end = start + entry->length_low;
+      if(end != 0 && end < HEAP_KERNEL) continue;
+      if(entry->type != 0x1) continue;
+      usable_end = max(usable_end, end);
+   }
+
+   // heap is identity mapped, so limit to 128mb to avoid conflict with default elf load addr
+   usable_end = min(usable_end, 0x8000000);
+
+   block_count = (usable_end - HEAP_KERNEL)/PAGE_SIZE;
+   sprintf(buf, "Usable size: 0x%h / Block count: %i\n", usable_end - HEAP_KERNEL, block_count);
+   com_write(buf);
+
+   // set all to allocated
+   alloc_pages = block_count;
+   memset(block_bitmap, 0xFF, sizeof(uint32_t)*((block_count+31)/32));
+   memset(mem_status, MEM_RESERVE, block_count);
+
+   // unreserve usable mem regions
+   for(int i = 0; i < 128; i++) {
+      e820_entry_t *entry = &e820_table[i];
+      if(entry->type == 0) break; // end of table
+      if(entry->base_addr_high != 0 || entry->length_high != 0) continue; // skip 64bit mem
+      uint32_t start = entry->base_addr_low;
+      uint32_t end = start + entry->length_low;
+      if(end != 0 && end < HEAP_KERNEL) continue;
+      if(entry->type != 0x1) continue;
+      start = max(start, HEAP_KERNEL);
+      end = min(end, usable_end);
+      // round (in case entry is non page aligned)
+      start = page_align_up(start);
+      end = page_align_down(end);
+      if(end <= start) continue;
+      // found usable region
+      sprintf(buf, "Usable mem: 0x%h - 0x%h\n", start, end);
+      com_write(buf);
+      memory_unreserve(start, end-start);
+   }
 }
 
 static inline bool valid_block(int block) {
-   return block >= 0 && block < KERNEL_HEAP_SIZE/PAGE_SIZE;
+   return block >= 0 && block < block_count;
 }
 
 static bool set_blocks(int blockStart, int noBlocks, bool value, mem_type_t type) {
@@ -52,9 +103,11 @@ static bool set_blocks(int blockStart, int noBlocks, bool value, mem_type_t type
       else
          block_bitmap[i] &= ~mask;
    }
-   for(int i = blockStart; i < blockStart + noBlocks; i++)
+   for(int i = blockStart; i < blockStart + noBlocks; i++) {
+      if(!value && mem_status[i] == MEM_FREE) continue; // handle overlapping e820 mem regions
       mem_status[i] = (type==MEM_HEAP&&i!=blockStart) ? (uint8_t)MEM_HEAPCONT : (uint8_t)type;
-   alloc_pages = alloc_pages + (value ? noBlocks : -noBlocks);
+      alloc_pages += value ? 1 : -1;
+   }
    return true;
 }
 
@@ -63,6 +116,13 @@ void memory_reserve(uint32_t offset, int bytes) {
    int blockStart = ((int)offset-(int)HEAP_KERNEL)/PAGE_SIZE;
 
    set_blocks(blockStart, noBlocks, true, MEM_RESERVE);
+}
+
+static void memory_unreserve(uint32_t offset, int bytes) {
+   int noBlocks = (bytes+(PAGE_SIZE-1))/PAGE_SIZE;  // rounding up
+   int blockStart = ((int)offset-(int)HEAP_KERNEL)/PAGE_SIZE;
+
+   set_blocks(blockStart, noBlocks, false, MEM_FREE);
 }
 
 extern void debug_printf(char *format, ...);
@@ -98,7 +158,7 @@ void kfree(void *mem) {
             kernel_panic();
          }
          noBlocks++;
-         while(blockStart+noBlocks < BLOCK_COUNT) {
+         while(blockStart+noBlocks < block_count) {
             if(mem_status[blockStart+noBlocks] != MEM_HEAPCONT)
                break;
             noBlocks++;
@@ -113,21 +173,21 @@ void kfree(void *mem) {
 static inline bool block_used(int n) { return block_bitmap[n/32] & (1u << (n%32)); }
 
 static int next_free(int n) { // first free block at or after n
-   while(n < BLOCK_COUNT) {
+   while(n < block_count) {
       uint32_t free_bits = ~block_bitmap[n/32] & (0xFFFFFFFFu << (n%32));
       if(free_bits) return (n & ~31) + __builtin_ctz(free_bits);
       n = (n & ~31) + 32;
    }
-   return BLOCK_COUNT;
+   return block_count;
 }
 
 void *kmalloc_type(int bytes, mem_type_t type) {
    if(bytes <= 0) return NULL;
    int noBlocks = (bytes + PAGE_SIZE-1)/PAGE_SIZE;
-   if(noBlocks + alloc_pages > BLOCK_COUNT) return NULL;
+   if(noBlocks + alloc_pages > block_count) return NULL;
    int blockStart = 0;
    int blockLength = 0;
-   for(int n = head; n < BLOCK_COUNT; n++) {
+   for(int n = head; n < block_count; n++) {
       if(n%32 == 0 && block_bitmap[n/32] == 0xFFFFFFFF) { n += 31; blockLength = 0; continue; }
       if(block_used(n)) { blockLength = 0; continue; }
       if(blockLength++ == 0) blockStart = n;
@@ -181,13 +241,21 @@ uint32_t *memory_get_bitmap() {
    return block_bitmap;
 }
 
-int allocated_blocks() {
+uint8_t *memory_get_status() {
+   return mem_status;
+}
+
+int get_allocated_blocks() {
    return alloc_pages;
+}
+
+int get_block_count() {
+   return block_count;
 }
 
 bool mem_reserve(int pages) {
    int total = alloc_pages + pages;
-   if(total > BLOCK_COUNT) return false;
+   if(total > block_count) return false;
    alloc_pages = total;
    return true;
 }

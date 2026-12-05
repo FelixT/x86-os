@@ -11,21 +11,26 @@
 // physical memory layout
 #define KERNEL_SIZE  0x60000 // kernel binary size (> the real size of ~250k)
 
-#define KERNEL_START 0x1000000 // loaded to here in bootloader1
-#define KERNEL_END   0x1060000 // KERNEL_START + KERNEL_SIZE
+#define KERNEL_START 0x100000 // loaded to here in bootloader1
+#define KERNEL_END   0x160000 // KERNEL_START + KERNEL_SIZE
 
 // kstack used for kernel page dir (before any tasks are launched, each task has its own kstack located in heap)
 #define KSTACK_START 0x160000
 #define TOS_KERNEL   0x164000 // KSTACK_START + KSTACK_SIZE
-#define KSTACK_SIZE  0x04000
+#define KSTACK_SIZE  0x004000
 
 #define KSTACK_DF_START 0x164000 // separate kstack for running double fault exception handler
-#define KSTACK_DF_TOS 0x168000
+#define KSTACK_DF_TOS   0x168000
 
-#define HEAP_KERNEL     0x1060000 // unified physical heap for user & kernel
-#define HEAP_KERNEL_END 0x3060000 // HEAP_KERNEL + 0x2000000
+// space for allocator data structures (block_bitmap + mem_status)
+// contains enough space to track entire 32 bit address space
+#define HEAP_ALLOCATOR        0x168000 // block bitmap addr (0x20000 bytes)
+#define HEAP_ALLOCATOR_STATUS 0x188000 // mem_status addr (0x100000 bytes)
+#define HEAP_ALLOCATOR_END    0x288000
 
-#define KERNEL_HEAP_SIZE 0x2000000 // bytes
+// 0x288000 - 0xF00000 (~12mb) unused
+
+#define HEAP_KERNEL 0x1000000 // unified physical heap for user & kernel - runs until end of usable mem
 
 // virtual memory layout
 // todo: kernel mapped to highest half of memory (0xC0000000-0xFFFFFFFF)
@@ -33,17 +38,16 @@
 
 // physical -> virtual offset is 0 for now (V_KERNEL_START-KERNEL_START)
 #define V_KERNEL_OFFSET 0x0
-#define V_KERNEL_START 0x1000000
-#define V_KERNEL_END   0x1060000 // V_KERNEL_START + 0x60000 (kernel size 0x60000)
+#define V_KERNEL_START  0x100000
 
 // process vmem for heap is KERNEL_END - VM_START
 
 #define VM_START 0xA0000000 // where vmem for a process starts
-#define VM_END 0xC0000000
+#define VM_END   0xC0000000
 
 #define V_STACKS_START 0xC0000000 // program stack for each mapped to known location (V_STACKS_START+i*TASK_STACK_SIZE)
-#define V_HEAP_START 0xD0000000
-#define V_HEAP_END 0xF0000000
+#define V_HEAP_START   0xD0000000
+#define V_HEAP_END     0xF0000000
 
 typedef enum {
    MEM_FREE,
@@ -53,17 +57,27 @@ typedef enum {
    MEM_RESERVE
 } mem_type_t;
 
-void memory_reserve(uint32_t offset, int bytes);
+typedef struct e820_entry_t {
+   uint32_t base_addr_low;
+   uint32_t base_addr_high;
+   uint32_t length_low;
+   uint32_t length_high;
+   uint32_t type;
+} __attribute__((packed)) e820_entry_t;
+
+void memory_reserve(uint32_t offset, int bytes); // reserve memory for kernel
 void kfree(void *mem);
-void memory_init();
+void memory_init(e820_entry_t *e820_table);
 void *kmalloc(int bytes);
 void *kmalloc_type(int bytes, mem_type_t type);
 void *page_alloc(int bytes);
 void *resize(uint32_t offset, int oldsize, int newsize);
 void memcpy_fast(void *dest, const void *src, size_t bytes);
-int allocated_blocks();
+int get_allocated_blocks();
+int get_block_count();
 uint32_t *memory_get_bitmap();
-bool mem_reserve(int pages);
+uint8_t *memory_get_status();
+bool mem_reserve(int pages); // reserve pages for later allocation
 void mem_unreserve(int pages);
 
 #endif

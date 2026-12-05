@@ -10,6 +10,8 @@ static volatile uint8_t *io; // pci mapped io buffer
 static handle_t device_h;
 
 void msg_func(handle_t conn_h, uint32_t flags) {
+   (void)conn_h;
+   (void)flags;
    uint32_t status = *((volatile uint32_t*)(io+0x24));
    *((volatile uint32_t*)(io+0x64)) = status; // ack - write to 0x64 (interrupt acknowledge register)
    printf("interrupt value 0x%h\n", status);
@@ -55,12 +57,12 @@ void _start() {
    }
 
    if(!hcontrol(device_h, PCI_CTRL_DMA, 1, NULL)) {
-      printf("enabling dma failed\n", r);
+      printf("enabling dma failed\n");
       exit(1);
    }
 
    if(!hcontrol(device_h, PCI_CTRL_IRQ_PORT, port_h, NULL)) {
-      printf("setting device irq failed\n", r);
+      printf("setting device irq failed\n");
       exit(1);
    }
    override_msg(&msg_func);

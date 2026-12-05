@@ -51,7 +51,7 @@ static int elf_load(uint8_t *prog, uint32_t size) {
    // create page directory
    page_dir_entry_t *dir = new_page(task->process);
    if(!dir) {
-      debug_printf("elf_load: out of memory creating page dir\n");
+      debug_printf("elf_load: failed to create page dir\n");
       task_discard_entry(task_index);
       return -1;
    }

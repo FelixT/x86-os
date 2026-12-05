@@ -927,6 +927,11 @@ bool fat_new_dir(char *path) {
 
     // zero new cluster
    uint8_t *clusterBuf = kmalloc(clusterSize);
+   if(!clusterBuf) {
+      debug_printf("fat_new_dir: kmalloc failed\n");
+      fat_table_update_cluster(freeCluster, 0); // return cluster
+      return false;
+   }
    memset(clusterBuf, 0, clusterSize);
    // add dot entries
    memcpy(clusterBuf, &dot_entry, sizeof(fat_dir_t));
