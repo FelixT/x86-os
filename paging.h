@@ -52,6 +52,7 @@ int unmap_size(page_dir_entry_t *dir, uint32_t vaddr, uint32_t size);
 bool map(page_dir_entry_t *dir, uint32_t addr, uint32_t vaddr, int user, int rw, int no_cache);
 int map_size(page_dir_entry_t *dir, uint32_t phys_addr, uint32_t virt_addr, uint32_t size, int user, int rw, int no_cache);
 bool page_set_memtype(page_dir_entry_t *dir, uint32_t vaddr, uint32_t size, uint8_t pat_index);
+bool page_set_global(page_dir_entry_t *dir, uint32_t vaddr, uint32_t size, bool global);
 void page_init();
 uint32_t page_getphysical(page_dir_entry_t *dir, uint32_t vaddr);
 int page_checkmapping(page_dir_entry_t *dir, uint32_t vaddr);

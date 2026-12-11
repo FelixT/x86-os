@@ -66,9 +66,23 @@ static inline void set_cr0(uint32_t val) {
    asm volatile("mov %0, %%cr0" :: "r" (val));
 }
 
+static inline uint32_t read_cr4() {
+   uint32_t val;
+   asm volatile("mov %%cr4, %0" : "=r" (val));
+   return val;
+}
+
+static inline void set_cr4(uint32_t val) {
+   asm volatile("mov %0, %%cr4" :: "r" (val));
+}
+
 // write protection
 static inline void setup_wp() {
    set_cr0(read_cr0()|0x10000);
+}
+
+static inline void enable_global_pages() {
+   set_cr4(read_cr4()|0x80);
 }
 
 static inline uint32_t read_cr2() {

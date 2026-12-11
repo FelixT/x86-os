@@ -11,6 +11,7 @@ extern "C" {
 #include "ata.h"
 #include "pci.h"
 #include "com.h"
+#include "paging.h"
 
 extern void gdt_flush();
 extern void tss_flush();
@@ -22,12 +23,14 @@ void cmain_gui_init() {
    com_init();
    idt_init();
    memory_init((e820_entry_t*)e820_table_boot);
-   gui_init();
-   tasks_alloc();
    tss_init();
    tss_df_init(); // handle double faults
    gdt_flush();
    tss_flush();
+   gui_init(); // reads from surface_boot - must be before page init
+   page_init();
+   gui_launch();
+   tasks_alloc();
    pci_check_devices();
 
    register_irq(0, timer_handler);

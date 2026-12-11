@@ -24,6 +24,8 @@ extern uint8_t vbe_mode_info_structure[256];
 
 int gui_font_y = 5;
 
+page_dir_entry_t *page_dir = NULL;
+
 void cboot_writestr(char *c) {
    if(videomode) {
       // gui

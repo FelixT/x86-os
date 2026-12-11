@@ -681,7 +681,7 @@ void api_sbrk(registers_t *regs) {
    uint32_t old_end = page_align_up(task->process->heap_start + old_heapsize);
    uint32_t new_end = page_align_up(task->process->heap_start + new_heapsize);
 
-   if(new_end >= VM_START) return; // sbrk vmem runs from end of prog vmem (heap_start) to VM_START
+   if(new_end >= V_SBRK_END) return;
 
    uint32_t new_size = new_end - task->process->heap_start;
 

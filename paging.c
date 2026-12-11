@@ -11,7 +11,7 @@
 // array of 1024 page dir entries
 
 // kernel page directory
-page_dir_entry_t *page_dir;
+page_dir_entry_t *page_dir = NULL;
 
 page_dir_entry_t *current_page_dir;
 
@@ -127,30 +127,33 @@ page_dir_entry_t *new_page(void *process) {
    bool ok = true;
 
    // identity map kernel binary
-   for(int i = KERNEL_START/0x1000; i < KERNEL_END/0x1000; i++)
+   for(uint32_t i = KERNEL_START/0x1000; i < KERNEL_END/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, KERNEL_START, KERNEL_END - KERNEL_START, 0, NULL) != NULL; // reserve
+   page_set_global(dir, KERNEL_START, KERNEL_END - KERNEL_START, true);
 
    // identity map heap allocator for kernel
-   for(int i = HEAP_ALLOCATOR/0x1000; i < HEAP_ALLOCATOR_END/0x1000; i++)
+   for(uint32_t i = HEAP_ALLOCATOR/0x1000; i < HEAP_ALLOCATOR_END/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_ALLOCATOR, HEAP_ALLOCATOR_END - HEAP_ALLOCATOR, 0, NULL) != NULL; // reserve
+   page_set_global(dir, HEAP_ALLOCATOR, HEAP_ALLOCATOR_END - HEAP_ALLOCATOR, true);
 
    // identity map heap for kernel
-   for(int i = HEAP_KERNEL/0x1000; i < (HEAP_KERNEL+get_block_count()*PAGE_SIZE)/0x1000; i++)
+   for(uint32_t i = HEAP_KERNEL/0x1000; i < (uint32_t)(HEAP_KERNEL+get_block_count()*PAGE_SIZE)/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_KERNEL, get_block_count()*PAGE_SIZE, 0, NULL) != NULL; // reserve
-
-   // identity map framebuffer
+   // map framebuffer
    uint32_t fb_start = page_align_down((uint32_t)gui_get_framebuffer());
    uint32_t fb_end = page_align_up((uint32_t)gui_get_framebuffer() + gui_get_framebuffer_size());
-   for(uint32_t i = fb_start/PAGE_SIZE; i < fb_end/0x1000; i++)
-      ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
+   uint32_t fb_phys = page_dir ? page_getphysical(page_dir, fb_start) : fb_start;
+   for(uint32_t i = 0; i < (fb_end-fb_start)/0x1000; i++)
+      ok &= map(dir, fb_phys + i*0x1000, fb_start + i*0x1000, 0, 1, 0);
    page_set_memtype(dir, fb_start, fb_end - fb_start, 1); // use write combining
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, fb_start, fb_end - fb_start, 0, NULL) != NULL; // reserve
+   page_set_global(dir, fb_start, fb_end - fb_start, true);
 
    if(!ok) {
-      debug_printf("new_page: incomplete kernel mapping, discarding page dir\n");
+      debug_printf("new_page: incomplete mapping, discarding page dir\n");
       free_page_dir(dir);
       return NULL;
    }
@@ -181,6 +184,24 @@ bool page_set_memtype(page_dir_entry_t *dir, uint32_t vaddr, uint32_t size, uint
 
    return true;
 }
+
+bool page_set_global(page_dir_entry_t *dir, uint32_t vaddr, uint32_t size, bool global) {
+   int pages = (size + 0xFFF) / 0x1000;
+   for(int i = 0; i < pages; i++) {
+      uint32_t index = (vaddr + i*0x1000) / 0x1000;
+      uint32_t dir_index = index / 1024;
+      uint32_t table_index = index%1024;
+
+      if(!dir[dir_index].present || !dir[dir_index].address)
+         return false;
+
+      page_table_entry_t *page_table = (page_table_entry_t *)((dir[dir_index].address << 12) + V_KERNEL_OFFSET);
+      page_table[table_index].global = global;
+   }
+
+   return true;
+}
+
 
 typedef struct mtrr_t {
    uint8_t index;
@@ -300,6 +321,7 @@ void page_init() {
 
    mem_init();
    setup_wp();
+   enable_global_pages();
 
    // set up kernel page and switch to it
    page_dir = new_page(NULL);
@@ -311,12 +333,14 @@ void page_init() {
    extern tss_t df_tss_start;
    df_tss_start.cr3 = (uint32_t)((uint8_t*)page_dir - V_KERNEL_OFFSET);
 
-   // map kernel stack
+   // map (boot) kernel stack
    for(uint32_t i = KSTACK_START/0x1000; i < TOS_KERNEL/0x1000; i++)
       map(page_dir, i*0x1000, i*0x1000, 0, 1, 0);
+   page_set_global(page_dir, KSTACK_START, TOS_KERNEL - KSTACK_START, true);
    // map double fault stack
    for(uint32_t i = KSTACK_DF_START/0x1000; i < KSTACK_DF_TOS/0x1000; i++)
       map(page_dir, i*0x1000, i*0x1000, 0, 1, 0);
+   page_set_global(page_dir, KSTACK_DF_START, KSTACK_DF_TOS - KSTACK_DF_START, true);
    // map heap for kernel (user mapping required to not break prog1/2)
    for(uint32_t i = HEAP_KERNEL/0x1000; i < (uint32_t)(HEAP_KERNEL+get_block_count()*PAGE_SIZE)/0x1000; i++)
       map(page_dir, i*0x1000, i*0x1000, 1, 1, 0);
@@ -324,9 +348,21 @@ void page_init() {
    swap_pagedir(page_dir);
 
    page_enable();
+   debug_printf("Paging enabled\n");
 
-   window_writestr("Paging enabled\n", 0, 0);
+   // map framebuffer into kernel memory
 
+   vm_region_t *fb_region = vm_kalloc(VM_FRAMEBUFFER, gui_get_framebuffer_size(), VM_FLAG_WRITE|VM_FLAG_NO_CACHE, NULL);
+   if(!fb_region) {
+      debug_printf("Mapping framebuffer size 0x%h failed\n", gui_get_framebuffer_size());
+      while(true) {} // boot crash
+   }
+
+   map_size(page_dir, gui_get_surface()->buffer, fb_region->vaddr, fb_region->size, 0, 1, 0);
+   page_set_memtype(page_dir, fb_region->vaddr, fb_region->size, 1); // use write combining
+   page_set_global(page_dir, fb_region->vaddr, fb_region->size, true);
+
+   gui_get_surface()->buffer = fb_region->vaddr; // use vaddr
 }
 
 uint32_t page_getphysical(page_dir_entry_t *dir, uint32_t vaddr) {

@@ -159,8 +159,8 @@ static int elf_load(uint8_t *prog, uint32_t size) {
    }
 
    uint32_t heap_start = end; // todo: vm regions
-   if(heap_start < KERNEL_END)
-      heap_start = KERNEL_END;
+   if(heap_start < V_SBRK_START)
+      heap_start = V_SBRK_START;
 
    task->process->vmem_start = start;
    task->process->vmem_end = end;

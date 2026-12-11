@@ -51,5 +51,7 @@ void vm_space_free(vm_space_t *space);
 vm_space_t *vm_get_kernel_space();
 vm_region_t *vm_kalloc(vm_region_type_t type, uint32_t size, uint32_t flags, kobj_inst_t *inst);
 bool vm_kfree(uint32_t vaddr);
+vm_region_t *vm_kalloc_at(vm_region_type_t type, uint32_t vaddr, uint32_t size, uint32_t flags, kobj_inst_t *inst);
+vm_region_t *vm_kfind(uint32_t vaddr);
 
 #endif

@@ -227,16 +227,6 @@ void *page_alloc(int bytes) {
    return kmalloc_type(bytes, MEM_HEAP);
 }
 
-void *resize(uint32_t offset, int oldsize, int newsize) {
-   uint8_t *newaddr = kmalloc(newsize);
-   if(newaddr == NULL)
-      return NULL;
-   uint8_t *oldaddr = (uint8_t *)offset;
-   memcpy(newaddr, oldaddr, oldsize < newsize ? oldsize : newsize);
-   kfree(oldaddr);
-   return newaddr;
-}
-
 uint32_t *memory_get_bitmap() {
    return block_bitmap;
 }

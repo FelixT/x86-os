@@ -133,8 +133,6 @@ void gui_init_complete() {
       gui_writestr("Failed to init fat\n", COLOUR_RED);
       while(true) {} // hang
    }
-   gui_writestr("Enabling paging\n", COLOUR_ORANGE);
-   page_init();
    gui_writestr("Enabling desktop\n", COLOUR_ORANGE);
    desktop_init();
    gui_writestr("Set up timer\n", COLOUR_ORANGE);
@@ -163,15 +161,19 @@ void gui_init(void) {
 
    extern uint32_t surface_boot;
    memcpy(&surface, (void*)surface_boot, sizeof(surface_t));
+}
+
+void gui_launch() {
    main_surface = surface;
    draw_buffer = (uint16_t*)kmalloc(sizeof(uint16_t) * surface.width * surface.height);
    font_letter = (int*)kmalloc(PAGE_SIZE);
 
    // reserve framebuffer memory so malloc can't assign it
    memory_reserve(surface.buffer, gui_get_framebuffer_size());
-   
+
    //gui_clear(gui_bg);
    font_init();
+
    windowmgr_init();
 
    debug_printf("Launched GUI with %ix%i framebuffer at 0x%h\n", surface.width, surface.height, surface.buffer);

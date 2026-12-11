@@ -9,6 +9,8 @@
 #include "windowobj.h"
 #include "events.h"
 #include "kqueue.h"
+#include "vmem.h"
+#include "com.h"
 
 #include "window_term.h"
 #include "window_settings.h"
@@ -335,7 +337,10 @@ void wm_event(wm_event_type_t type, int x, int y, int relX, int relY, uint16_t c
 gui_window_t *render_order[MAX_WINDOWS];
 
 void debug_writestr(char *str) {
-   if(windowCount == 0) return;
+   if(windowCount == 0) { // before windowmgr init
+      com_write(str);
+      return;
+   }
    window_writestr(str, 0, 0);
 }
 

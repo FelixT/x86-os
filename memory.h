@@ -33,24 +33,22 @@
 #define HEAP_KERNEL 0x1000000 // unified physical heap for user & kernel - runs until end of usable mem
 
 // virtual memory layout
-// todo: kernel mapped to highest half of memory (0xC0000000-0xFFFFFFFF)
-// currently, loaded & identity mapped to known location
-
-// physical -> virtual offset is 0 for now (V_KERNEL_START-KERNEL_START)
-#define V_KERNEL_OFFSET 0x0
-#define V_KERNEL_START  0x100000
-
-// process vmem for heap is KERNEL_END - VM_START
 
 #define VM_START 0xA0000000 // where vmem for a process starts
 #define VM_END   0xB0000000
 
-#define VM_KERNEL_START 0xB0000000
-#define VM_KERNEL_END   0xC0000000
+#define V_STACKS_START 0xB0000000 // program stack for each mapped to known location (V_STACKS_START+i*TASK_STACK_SIZE)
+#define V_SBRK_START   0xB1000000
+#define V_SBRK_END     0xB2000000
+#define V_HEAP_START   0xB2000000 // range for heap vmem locations for processes
+#define V_HEAP_END     0xC0000000
 
-#define V_STACKS_START 0xC0000000 // program stack for each mapped to known location (V_STACKS_START+i*TASK_STACK_SIZE)
-#define V_HEAP_START   0xD0000000
-#define V_HEAP_END     0xF0000000
+// kernel vm lives at 0xC0000000+
+
+#define V_KERNEL_OFFSET 0 // used as offset for page tables
+#define VM_KERNEL_START 0xC4000000
+#define VM_KERNEL_END   0xC5000000
+
 
 typedef enum {
    MEM_FREE,
@@ -74,7 +72,6 @@ void memory_init(e820_entry_t *e820_table);
 void *kmalloc(int bytes);
 void *kmalloc_type(int bytes, mem_type_t type);
 void *page_alloc(int bytes);
-void *resize(uint32_t offset, int oldsize, int newsize);
 void memcpy_fast(void *dest, const void *src, size_t bytes);
 int get_allocated_blocks();
 int get_block_count();
