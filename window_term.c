@@ -474,7 +474,7 @@ void term_cmd_taski(char *arg) {
 
    process_t *process = task->process;
    if(process) {
-      window_term_printf("Allocated: %i (%ikb)\n", task->process->no_allocated, task->process->no_allocated*PAGE_SIZE/1000);
+      window_term_printf("Allocated: %i (%ikb)\n", task->process->vm_space.no_allocated, task->process->vm_space.no_allocated*PAGE_SIZE/1000);
       window_term_printf("Event queue size: %i\n", kqueue_count(&task->event_queue));
       window_term_printf("Process uid: %u, threads: %i, privileged: %i\n", process->uid, process->no_threads, process->privileged);
       window_term_printf("Working dir: %s\n", process->working_dir);
@@ -548,16 +548,21 @@ void term_cmd_handles(char *arg) {
 
 void term_cmd_regions(char *arg) {
    int id = strtoint(arg);
-   if(id < 0 || id >= TOTAL_TASKS) {
+   if(id < -1 || id >= TOTAL_TASKS) {
       window_term_printf("Task not found\n");
       return;
    }
-   task_state_t *task = &gettasks()[id];
-   if(!task->enabled) return;
-   process_t *process = task->process;
-   vm_region_t *region = process->regions;
+   vm_region_t *region;
+   if(id == -1) {
+      region = vm_get_kernel_space()->regions;
+   } else {
+      task_state_t *task = &gettasks()[id];
+      if(!task->enabled) return;
+      process_t *process = task->process;
+      region = process->vm_space.regions;
+   }
 
-   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "reserved"};
+   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "framebuffer", "reserved"};
    while(region) {
       window_term_printf("0x%h-0x%h type %u (%s) flags 0x%h\n", region->vaddr, region->vaddr+region->size, region->type, region_types[region->type], region->flags);
       region = region->next;

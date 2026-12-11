@@ -55,8 +55,8 @@ static int elf_load(uint8_t *prog, uint32_t size) {
       task_discard_entry(task_index);
       return -1;
    }
-
    task->process->page_dir = dir;
+   task->process->vm_space.dir = dir;
 
    elf_prog_header_t *headers = (elf_prog_header_t*)(prog + elf_header->prog_header);
 

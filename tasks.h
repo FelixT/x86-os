@@ -16,6 +16,7 @@
 #include "pci.h"
 #include "kobj.h"
 #include "kqueue.h"
+#include "vmem.h"
 
 #define TASK_STACK_SIZE 0x0004000
 
@@ -76,33 +77,6 @@ typedef enum {
 
 #define PROCESS_MAX_KOBJ 64
 
-#define VM_FLAG_WRITE 1
-#define VM_FLAG_NO_CACHE 2
-
-typedef enum {
-   VM_KOBJ,
-   VM_HEAP,
-   VM_SBRK, // legacy heap
-   VM_STACK, // mem reserved for user stack
-   VM_PROG,
-   VM_RESERVED // reserved for kernel
-} vm_region_type_t;
-
-typedef struct vm_region_range_t {
-   uint32_t start;
-   uint32_t end;
-} vm_region_range_t;
-
-typedef struct vm_region_t {
-   uint32_t vaddr;
-   vm_region_type_t type;
-   kobj_inst_t *inst; // inst the mapping belongs to (VM_KOBJ)
-   uint32_t size;
-   uint32_t flags;
-   int reserved; // pages counted in alloc_pages (mem_reserve) but not yet faulted in
-   struct vm_region_t *next; // sorted by vaddr
-} vm_region_t;
-
 #define PROCESS_STATE_RUNNING 0
 #define PROCESS_STATE_ENDED 1
 // todo: #define PROCESS_STATE_CRASHED 2
@@ -133,10 +107,9 @@ typedef struct process_t {
    // resources
    kobj_ref_t *kobj[PROCESS_MAX_KOBJ];
    int kobj_count; // live refs (handles are slot indices, reused)
-   vm_region_t *regions;
+   vm_space_t vm_space;
 
    kobj_handle_t stdio[3]; // lazy allocated
-   int no_allocated; // mapped pages (via process_map_kobj)
    uint32_t heap_start; // legacy - used for sbrk
    uint32_t heap_end; // 'break point'
 

@@ -43,7 +43,10 @@
 // process vmem for heap is KERNEL_END - VM_START
 
 #define VM_START 0xA0000000 // where vmem for a process starts
-#define VM_END   0xC0000000
+#define VM_END   0xB0000000
+
+#define VM_KERNEL_START 0xB0000000
+#define VM_KERNEL_END   0xC0000000
 
 #define V_STACKS_START 0xC0000000 // program stack for each mapped to known location (V_STACKS_START+i*TASK_STACK_SIZE)
 #define V_HEAP_START   0xD0000000

@@ -1507,7 +1507,7 @@ void api_get_tasks(registers_t *regs) {
       api_task->prog_size = process->prog_size;
       api_task->vmem_start = process->vmem_start;
       api_task->vmem_end = process->vmem_start;
-      api_task->no_allocated = process->no_allocated;
+      api_task->no_allocated = process->vm_space.no_allocated;
       api_task->privileged = process->privileged;
       strcpy(api_task->working_dir, process->working_dir);
       strcpy(api_task->exe_path, process->exe_path);
