@@ -10,6 +10,7 @@ void vm_init() {
 
 vm_region_t *vm_alloc(vm_space_t *space, vm_region_type_t type, uint32_t start, uint32_t end, uint32_t size, uint32_t flags, kobj_inst_t *inst) {
    if(!size) return NULL;
+   if(start < space->start || end > space->end || start >= end) return NULL;
    size = page_align_up(size);
 
    uint32_t vmem = start;
@@ -55,6 +56,7 @@ vm_region_t *vm_alloc_at(vm_space_t *space, vm_region_type_t type, uint32_t vadd
    if(size == 0 || vaddr + size < vaddr) // overflow
       return NULL;
    uint32_t end = vaddr + size;
+   if(vaddr < space->start || end > space->end) return NULL;
 
    vm_region_t *region = space->regions;
    vm_region_t *prev = NULL;

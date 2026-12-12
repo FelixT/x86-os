@@ -28,9 +28,16 @@
 #define HEAP_ALLOCATOR_STATUS 0x188000 // mem_status addr (0x100000 bytes)
 #define HEAP_ALLOCATOR_END    0x288000
 
-// 0x288000 - 0xF00000 (~12mb) unused
+// kernel page tables (shared across all page dirs)
+// entire kernel vmem 0xC0000000+ is sizeof(page_table_entry_t)*(0x40000000/0x1000) = 4*0x40000 = 0x100000
+// covered by 256 page tables 0x40000000/(0x1000*1024)
+#define KERNEL_PAGE_TABLES     0x288000
+#define KERNEL_PAGE_TABLES_END 0x388000
+
+// 0x388000 - 0xF00000 (~12mb) unused
 
 #define HEAP_KERNEL 0x1000000 // unified physical heap for user & kernel - runs until end of usable mem
+// this is currently identity mapped and limited to addr 0x8000000
 
 // virtual memory layout
 
@@ -46,9 +53,9 @@
 // kernel vm lives at 0xC0000000+
 
 #define V_KERNEL_OFFSET 0 // used as offset for page tables
-#define VM_KERNEL_START 0xC4000000
-#define VM_KERNEL_END   0xC5000000
-
+#define V_KERNEL_START 0xC0000000
+#define VM_KERNEL_START 0xC8000000
+#define VM_KERNEL_END   0xD8000000
 
 typedef enum {
    MEM_FREE,

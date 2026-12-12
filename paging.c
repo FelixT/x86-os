@@ -34,7 +34,7 @@ bool unmap(page_dir_entry_t *dir, uint32_t vaddr) {
       }
    }
 
-   if(updated && dir == current_page_dir)
+   if(updated && (vaddr >= V_KERNEL_START || dir == current_page_dir))
       invlpg(vaddr);
 
    return updated;
@@ -86,8 +86,9 @@ bool map(page_dir_entry_t *dir, uint32_t addr, uint32_t vaddr, int user, int rw,
    page_table[table_index].user = user;
    page_table[table_index].address = addr >> 12;
    page_table[table_index].no_cache = no_cache;
+   page_table[table_index].global = 0;
 
-   if(was_present && dir == current_page_dir)
+   if(was_present && (vaddr >= V_KERNEL_START || dir == current_page_dir))
       invlpg(vaddr);
 
    return true;
@@ -121,8 +122,15 @@ page_dir_entry_t *new_page(void *process) {
       return NULL;
    }
    // memset 0
-   uint8_t *entry = (uint8_t*)dir;
-   memset(entry, 0, 1024*(int)sizeof(page_dir_entry_t));
+   memset((uint8_t*)dir, 0, (1024-256)*(int)sizeof(page_dir_entry_t));
+
+   // point higher half mem at shared kernel tables
+   for(int i = 0; i < 256; i++) {
+      page_dir_entry_t *entry = &dir[(1024-256)+i];
+      entry->address = ((KERNEL_PAGE_TABLES + (i * sizeof(page_table_entry_t) * 1024)) >> 12);
+      entry->present = 1;
+      entry->rw = 1;
+   }
 
    bool ok = true;
 
@@ -132,25 +140,16 @@ page_dir_entry_t *new_page(void *process) {
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, KERNEL_START, KERNEL_END - KERNEL_START, 0, NULL) != NULL; // reserve
    page_set_global(dir, KERNEL_START, KERNEL_END - KERNEL_START, true);
 
-   // identity map heap allocator for kernel
-   for(uint32_t i = HEAP_ALLOCATOR/0x1000; i < HEAP_ALLOCATOR_END/0x1000; i++)
+   // identity map heap allocator + kernel page tables for kernel
+   for(uint32_t i = HEAP_ALLOCATOR/0x1000; i < KERNEL_PAGE_TABLES_END/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
-   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_ALLOCATOR, HEAP_ALLOCATOR_END - HEAP_ALLOCATOR, 0, NULL) != NULL; // reserve
-   page_set_global(dir, HEAP_ALLOCATOR, HEAP_ALLOCATOR_END - HEAP_ALLOCATOR, true);
+   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_ALLOCATOR, KERNEL_PAGE_TABLES_END - HEAP_ALLOCATOR, 0, NULL) != NULL; // reserve
+   page_set_global(dir, HEAP_ALLOCATOR, KERNEL_PAGE_TABLES_END - HEAP_ALLOCATOR, true);
 
    // identity map heap for kernel
    for(uint32_t i = HEAP_KERNEL/0x1000; i < (uint32_t)(HEAP_KERNEL+get_block_count()*PAGE_SIZE)/0x1000; i++)
       ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_KERNEL, get_block_count()*PAGE_SIZE, 0, NULL) != NULL; // reserve
-   // map framebuffer
-   uint32_t fb_start = page_align_down((uint32_t)gui_get_framebuffer());
-   uint32_t fb_end = page_align_up((uint32_t)gui_get_framebuffer() + gui_get_framebuffer_size());
-   uint32_t fb_phys = page_dir ? page_getphysical(page_dir, fb_start) : fb_start;
-   for(uint32_t i = 0; i < (fb_end-fb_start)/0x1000; i++)
-      ok &= map(dir, fb_phys + i*0x1000, fb_start + i*0x1000, 0, 1, 0);
-   page_set_memtype(dir, fb_start, fb_end - fb_start, 1); // use write combining
-   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, fb_start, fb_end - fb_start, 0, NULL) != NULL; // reserve
-   page_set_global(dir, fb_start, fb_end - fb_start, true);
 
    if(!ok) {
       debug_printf("new_page: incomplete mapping, discarding page dir\n");
@@ -323,6 +322,8 @@ void page_init() {
    setup_wp();
    enable_global_pages();
 
+   memset((void*)KERNEL_PAGE_TABLES, 0, KERNEL_PAGE_TABLES_END - KERNEL_PAGE_TABLES); // all unmapped
+
    // set up kernel page and switch to it
    page_dir = new_page(NULL);
    
@@ -350,8 +351,10 @@ void page_init() {
    page_enable();
    debug_printf("Paging enabled\n");
 
-   // map framebuffer into kernel memory
+   // set up kernel memory (ends up in shared kernel page tables)
 
+
+   // map framebuffer into kernel memory
    vm_region_t *fb_region = vm_kalloc(VM_FRAMEBUFFER, gui_get_framebuffer_size(), VM_FLAG_WRITE|VM_FLAG_NO_CACHE, NULL);
    if(!fb_region) {
       debug_printf("Mapping framebuffer size 0x%h failed\n", gui_get_framebuffer_size());
@@ -413,7 +416,7 @@ page_dir_entry_t *page_get_current() {
 
 void free_page_dir(page_dir_entry_t *dir) {
    // free page tables
-   for(int i = 0; i < 1024; i++) {
+   for(int i = 0; i < 1024-256; i++) {
       if(dir[i].present && dir[i].address) {
          void *mem = (void*)((dir[i].address << 12) + V_KERNEL_OFFSET);
          kfree(mem);

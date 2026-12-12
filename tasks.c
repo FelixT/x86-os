@@ -120,7 +120,7 @@ process_t *create_process(uint32_t entry, uint32_t size, bool privileged) {
    process->launch_args = NULL;
    process->launch_handle_c = 0;
    process->launch_handles = NULL;
-   process->vm_space = (vm_space_t){.dir = process->page_dir, .user = true, .start = VM_START, .end = VM_END, .regions = NULL, .no_allocated = 0};
+   process->vm_space = (vm_space_t){.dir = process->page_dir, .user = true, .start = 0x1000, .end = V_KERNEL_START, .regions = NULL, .no_allocated = 0};
    process->msg_func = NULL;
    process->msg_notify_pending = false;
    process->obj_inst = NULL; // lazy allocated
