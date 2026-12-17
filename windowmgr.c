@@ -180,9 +180,9 @@ void wm_launch_thread_main() {
       } else {
          // elf
          int new_task = tasks_launch_elf(launch.path, launch.argc, launch.args, launch.focus, launch.minimised);
+         free_launch_args(launch.args, launch.argc); // copied onto the new task's stack
          if(new_task < 0) {
             debug_printf("wm_launch %s failed\n", launch.path);
-            free_launch_args(launch.args, launch.argc);
          } else {
             gettasks()[new_task].enabled = true;
          }

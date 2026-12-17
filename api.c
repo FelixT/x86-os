@@ -436,6 +436,39 @@ void api_queue_event(registers_t *regs) {
    events_add(delta, (void *)callback, (void*)regs->edx, get_current_task());
 }
 
+// create kernel owned copy of args
+static char **copy_args(int argc, char **args) {
+   char **copied_args = NULL;
+   if(!api_validate_mem(args, argc*sizeof(char*), false)) {
+      debug_printf("copy_args: args is invalid\n");
+      return NULL;
+   }
+
+   copied_args = kmalloc(sizeof(char*) * argc);
+   if(!copied_args) return NULL;
+   memset(copied_args, 0, sizeof(char*) * argc);
+   for(int i = 0; i < argc; i++) {
+      if(!args[i]) {
+         debug_printf("copy_args: arg %u is null\n", i);
+         free_launch_args(copied_args, i);
+         return NULL;
+      }
+      int len = api_validate_str(args[i], 0x1000);
+      if(len < 0) {
+         debug_printf("copy_args: arg %u is invalid\n", i);
+         free_launch_args(copied_args, i);
+         return NULL;
+      }
+      copied_args[i] = kmalloc(len + 1);
+      if(!copied_args[i]) {
+         free_launch_args(copied_args, i);
+         return NULL;
+      }
+      strcpy(copied_args[i], args[i]);
+   }
+   return copied_args;
+}
+
 #define API_LAUNCH_MAX_ARGS 32
 #define API_LAUNCH_MAX_HANDLES 32
 void api_launch_task(registers_t *regs) {
@@ -475,34 +508,12 @@ void api_launch_task(registers_t *regs) {
 
    // copy args
    char **copied_args = NULL;
-   if(info->args != NULL) {
-      if(!api_validate_mem(info->args, info->argc*sizeof(char*), false)) {
-         debug_printf("api_launch_task: invalid args\n");
+   if(info->argc > 0) {
+      copied_args = copy_args(info->argc, info->args);
+      if(!copied_args) {
+         debug_printf("api_launch_task: copying args failed\n");
          return;
       }
-
-      copied_args = page_alloc(sizeof(char*) * (info->argc+1)); // args includes training null str
-      if(!copied_args) return;
-      memset(copied_args, 0, sizeof(char*) * (info->argc+1));
-      for(int i = 0; i < info->argc; i++) {
-         if(info->args[i] != NULL) {
-            int len = api_validate_str(info->args[i], 0x1000);
-            if(len < 0) {
-               debug_printf("api_launch_task: arg %u is invalid\n", i);
-               free_launch_args(copied_args, info->argc);
-               return;
-            }
-            copied_args[i] = page_alloc(len + 1);
-            if(!copied_args[i]) {
-               free_launch_args(copied_args, info->argc);
-               return;
-            }
-            strcpy(copied_args[i], info->args[i]);
-         } else {
-            copied_args[i] = NULL;
-         }
-      }
-      copied_args[info->argc] = NULL;
    }
 
    // copy handles
@@ -521,80 +532,58 @@ void api_launch_task(registers_t *regs) {
    if(!elf_content) {
       debug_printf("api_launch_task: failed to read handle\n");
       free_launch_args(copied_args, info->argc);
-      if(copied_handles)
-         kfree(copied_handles);
+      if(copied_handles) kfree(copied_handles);
       return;
    }
 
    // set up the new task without switching context
-   int new_task = process_spawn_elf(elf_content, elf_size, info->argc, copied_args, info->handle_count, info->flags, true, false);
+   int new_task = process_spawn_elf(elf_content, elf_size, info->argc, copied_args, info->handle_count, copied_handles, parenttask->process, info->flags, true, false);
    kfree(elf_content);
+   free_launch_args(copied_args, info->argc);
    if(new_task < 0) {
       debug_printf("api_launch_task failed\n");
-      free_launch_args(copied_args, info->argc);
-      if(copied_handles)
-         kfree(copied_handles);
+      if(copied_handles) kfree(copied_handles);
       return;
    }
 
    // created
    task_state_t *task = &gettasks()[new_task];
 
-   // copy path
-   strcpy(task->process->exe_path, elf_path);
-
    // copy stdio
    if(!process_copy_stdio(parenttask->process, task->process, info->stdio_handles)) {
       debug_printf("api_launch_task: failed to copy stdio handles\n");
       task_abort_setup(new_task);
-      if(copied_handles)
-         kfree(copied_handles);
+      if(copied_handles) kfree(copied_handles);
       return;
    }
 
-   // copy handles
-   for(int i = 0; i < info->handle_count; i++) {
-      // raw handles, matching msgs
-      handle_t h = process_copy_kobj(parenttask->process, task->process, copied_handles[i].handle, copied_handles[i].rights);
-      if(h < 0) {
-         debug_printf("api_launch_task: failed to copy handle %u (%i)\n", h, i);
-         task_abort_setup(new_task);
-         kfree(copied_handles);
-         return;
-      }
-      task->process->launch_handles[i] = h;
-   }
-
-   if(info->flags & LAUNCH_INHERIT_CWD)
-      strcpy(task->process->working_dir, parenttask->process->working_dir);
-
    if(info->flags & LAUNCH_HANDLE) {
-      // create handle
+      // create handle of new process and give to parent
       handle_t h = create_process_handle(parenttask->process, task->process);
       if(h < 0) {
          debug_printf("api_launch_task: create handle failed\n");
          task_abort_setup(new_task);
-         if(copied_handles)
-            kfree(copied_handles);
+         if(copied_handles) kfree(copied_handles);
          return;
       }
       regs->ecx = h;
    }
 
-   // launched successfully - close handles with move flag
+   // copy path
+   strcpy(task->process->exe_path, elf_path);
+
+   // close (parent's) handles with move flag
    for(int i = 0; i < info->handle_count; i++) {
       if(copied_handles[i].flags & MSG_HANDLE_MOVE)
          process_release_kobj(parenttask->process, copied_handles[i].handle);
    }
+   if(copied_handles) kfree(copied_handles);
 
    regs->ebx = new_task;
 
    task->enabled = true;
    if(info->flags & LAUNCH_PAUSED)
       task_pause(task, PAUSE_LAUNCH);
-
-   if(copied_handles)
-      kfree(copied_handles);
 }
 
 void api_set_window_title(registers_t *regs) {

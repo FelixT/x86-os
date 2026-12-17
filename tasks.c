@@ -116,10 +116,6 @@ process_t *create_process(uint32_t entry, uint32_t size, bool privileged) {
       process->threads[i] = NULL;
    process->heap_start = 0;
    process->heap_end = 0;
-   process->launch_argc = 0;
-   process->launch_args = NULL;
-   process->launch_handle_c = 0;
-   process->launch_handles = NULL;
    process->vm_space = (vm_space_t){.dir = process->page_dir, .user = true, .start = 0x1000, .end = V_KERNEL_START, .regions = NULL, .no_allocated = 0};
    process->msg_func = NULL;
    process->msg_notify_pending = false;
@@ -417,13 +413,6 @@ static void end_process(registers_t *regs, process_t *process, int status) {
          swap_pagedir(page_get_kernel_pagedir());
    }
 
-   // free launch args
-   free_launch_args(process->launch_args, process->launch_argc);
-
-   // free launch handles
-   if(process->launch_handles)
-      kfree(process->launch_handles);
-
    process_free_vm(process);
 
    // free page dir
@@ -607,37 +596,71 @@ int tasks_launch_elf(char *path, int argc, char **args, bool focus, bool minimis
       gui_writestr("Not found\n", 0);
       return -1;
    }
-   int index = process_spawn_elf(prog, fsize, argc, args, 0, 0, focus, minimised);
+   int index = process_spawn_elf(prog, fsize, argc, args, 0, NULL, NULL, 0, focus, minimised);
    kfree(prog);
    return index;
 }
 
-static void task_push_args(task_state_t *task, char **args, int argc, handle_t *handles, int handle_c) {
+static bool task_push_args(task_state_t *task, char **args, int argc, handle_t *handles, int handle_c) {
+   // check total size of args doesn't exceed stack size
+   uint32_t required = sizeof(char*) * (argc+1) + sizeof(handle_t) * handle_c + 5*4 + 2*15;
+   for(int i = 0; i < argc; i++)
+      required += strlen(args[i]) + 1;
+   if(task->registers.useresp - required < task->v_stack_start + 0x1000)
+      return false;
+
    // switch to tasks page dir to push args to stack
    page_dir_entry_t *saved_dir = page_get_current();
    swap_pagedir(task->process->page_dir);
 
+   // push args values to stack
+   uint32_t args_addr = 0;
+   if(argc > 0) {
+      char **uargs = kmalloc((argc+1) * sizeof(char*));
+      if(!uargs) {
+         swap_pagedir(saved_dir);
+         return false;
+      }
+      for(int i = 0; i < argc; i++) {
+         task->registers.useresp -= strlen(args[i])+1;
+         strcpy((char*)task->registers.useresp, args[i]);
+         uargs[i] = (char*)task->registers.useresp;
+      }
+      uargs[argc] = NULL; // trailing null arg
+   
+      // push args itself to stack
+      int args_size = sizeof(char*) * (argc+1);
+      task->registers.useresp -= args_size;
+      task->registers.useresp &= ~0xF; // write array at 16 byte align
+      args_addr = task->registers.useresp;
+      memcpy((void*)args_addr, uargs, args_size);
+      kfree(uargs);
+   }
+
+   // push handles to stack
+   int handles_size = sizeof(handle_t) * handle_c;
+   task->registers.useresp -= handles_size;
+   task->registers.useresp &= ~0xF;
+   uint32_t handles_addr = task->registers.useresp;
+   memcpy((void*)handles_addr, handles, handles_size);
+
    task->registers.useresp -= 4;
-   ((uint32_t*)task->registers.useresp)[0] = (uint32_t)handles;
+   ((uint32_t*)task->registers.useresp)[0] = handles_addr;
    task->registers.useresp -= 4;
    ((uint32_t*)task->registers.useresp)[0] = handle_c;
    task->registers.useresp -= 4;
-   ((uint32_t*)task->registers.useresp)[0] = (uint32_t)args;
+   ((uint32_t*)task->registers.useresp)[0] = args_addr;
    task->registers.useresp -= 4;
    ((uint32_t*)task->registers.useresp)[0] = argc;
    task->registers.useresp -= 4;
-   ((uint32_t*)task->registers.useresp)[0] = task->process->vmem_start;
-
-   task->process->launch_args = args;
-   task->process->launch_argc = argc;
-   task->process->launch_handles = handles;
-   task->process->launch_handle_c = handle_c;
+   ((uint32_t*)task->registers.useresp)[0] = 0; // ret address - task crashes
 
    swap_pagedir(saved_dir);
+   return true;
 }
 
 // spawn new elf process (caller must enable)
-int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, uint32_t flags, bool focus, bool minimised) {
+int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, msg_handle_t *handles, process_t *parent, uint32_t flags, bool focus, bool minimised) {
    int index = elf_setup(prog, size);
    if(index < 0)
       return -1;
@@ -652,29 +675,37 @@ int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle
    
    task_state_t *task = &gettasks()[index];
 
-   // setup handle array, populated by caller
-   handle_t *handle_array = NULL;
+   handle_t *new_handles = NULL;
    if(handle_count > 0) {
-      handle_array = page_alloc(sizeof(handle_t)*handle_count); // args must be page aligned
-      if(!handle_array) {
+      // copy handles
+      new_handles = kmalloc(sizeof(handle_t)*handle_count);
+      if(!new_handles) {
          task_abort_setup(index);
          return -1;
       }
-   }
 
-   task_push_args(task, args, argc, handle_array, handle_count);
-   
-   page_dir_entry_t *dir = task->process->page_dir;
-   // map args
-   if(args) {
-      map_size(dir, (uint32_t)args, (uint32_t)args, sizeof(char*)*(argc+1), 1, 1, 0);
-      for(int i = 0; i < argc; i++) {
-         if(!args[i]) continue;
-         map_size(dir, (uint32_t)args[i], (uint32_t)args[i], strlen(args[i])+1, 1, 1, 0);
+      for(int i = 0; i < handle_count; i++) {
+         handle_t h = process_copy_kobj(parent, task->process, handles[i].handle, handles[i].rights);
+         if(h < 0) {
+            debug_printf("process_spawn_elf: failed to copy handle %i (index %i)\n", handles[i].handle, i);
+            task_abort_setup(index);
+            kfree(new_handles);
+            return -1;
+         }
+         new_handles[i] = h;
       }
    }
-   // map handles array
-   map_size(dir, (uint32_t)handle_array, (uint32_t)handle_array, sizeof(handle_t)*handle_count, 1, 1, 0);
+
+   bool pushed_args = task_push_args(task, args, argc, new_handles, handle_count);
+   kfree(new_handles);
+   if(!pushed_args) {
+      debug_printf("process_spawn_elf: pushing args failed: %i args %i handles\n", argc, handle_count);
+      task_abort_setup(index);
+      return -1;
+   }
+
+   if(flags & LAUNCH_INHERIT_CWD)
+      strcpy(task->process->working_dir, parent->working_dir);
 
    return index;
 }

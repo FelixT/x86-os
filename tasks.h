@@ -113,11 +113,6 @@ typedef struct process_t {
    uint32_t heap_start; // legacy - used for sbrk
    uint32_t heap_end; // 'break point'
 
-   char **launch_args; // todo: store on stack
-   int launch_argc;
-   handle_t *launch_handles;
-   int launch_handle_c;
-
    void (*msg_func)(handle_t conn_h, uint32_t flags);
    bool msg_notify_pending; // msg event callback was dropped, requeue when slot opens
 
@@ -192,7 +187,7 @@ bool switch_to_task(int index, registers_t *regs);
 void switch_from_user(registers_t *regs, int index);
 bool tasks_launch_binary(char *path);
 int tasks_launch_elf(char *path, int argc, char **args, bool focus, bool minimised);
-int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, uint32_t flags, bool focus, bool minimised);
+int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, msg_handle_t *handles, process_t *parent, uint32_t flags, bool focus, bool minimised);
 void task_abort_setup(int index);
 void unshare_heap_page(page_dir_entry_t *dir, uint32_t addr);
 uint32_t get_task_event_counter();
