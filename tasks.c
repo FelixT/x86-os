@@ -320,7 +320,7 @@ void task_unreserve(int task) {
    tasks[task].reserved = false;
 }
 
-void pause_task(int index, registers_t *regs) {
+void freeze_task(int index) {
    // program has crashed
    if(index < 0 || index >= TOTAL_TASKS) return;
    if(!tasks[index].enabled) {
@@ -332,8 +332,6 @@ void pause_task(int index, registers_t *regs) {
 
    task_pause(&tasks[index], PAUSE_CRASH);
    tasks[index].crashed = true;
-   if(index == get_current_task() || !task_exists())
-      if(regs != NULL) switch_task(regs, false);
 }
 
 void task_reset_windows(int task) {

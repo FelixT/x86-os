@@ -192,7 +192,8 @@ void task_abort_setup(int index);
 void unshare_heap_page(page_dir_entry_t *dir, uint32_t addr);
 uint32_t get_task_event_counter();
 
-void pause_task(int index, registers_t *regs); // freeze task after crash
+void freeze_task(int index); // freeze task after crash, caller must switch to other task
+bool task_exists();
 bool kernel_yield();
 void kernel_block();
 void kernel_yield_if_blocking();

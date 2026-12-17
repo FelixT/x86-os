@@ -30,8 +30,8 @@ setup_interrupts:
    ; setup int 9 keyboard handler
    mov bx, 0x09 ; hardware interrupt #
    shl bx, 2 ; multiply by 4
-   mov [gs:bx], word interrupt_key
-   mov [gs:bx+2], word ds ; segment
+   mov word [gs:bx], interrupt_key
+   mov word [gs:bx+2], ds ; segment
    sti ; reenable interrupts
    ret
 

@@ -339,9 +339,12 @@ uint32_t get_timer_tick() {
 }
 
 void crash_task(int int_no, registers_t *regs, int task) {
-   pause_task(task, regs); // pauses and marks and crashed
+   freeze_task(task);
+   if(!gettasks()[task].crashed) return; // already ended
    uint32_t process_uid = gettasks()[task].process->uid;
    wm_event(TASK_CRASH, task, process_uid, 0, 0, (uint16_t)int_no);
+   if(regs && (task == get_current_task() || !task_exists()))
+      switch_task(regs, false);
 }
 
 extern int current_servicing_task;

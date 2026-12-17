@@ -475,7 +475,6 @@ void cmd_run(char *arg) {
    char *start = state.buffer + state.location;
    // split at newline
    char tmp[128];
-   int i = 0;
    while(state.location < state.buffer_size) {
       start = state.buffer + state.location;
       strsplit(tmp, NULL, start, '\n');
@@ -484,7 +483,6 @@ void cmd_run(char *arg) {
          // handle blank line
          if(state.location + 1 < state.buffer_size) {
             state.location++;
-            i++;
             continue;
          } else {
             break;
@@ -492,7 +490,6 @@ void cmd_run(char *arg) {
       }
       state.location += len + 1;
       parse_line(tmp);
-      i++;
    }
 }
 
