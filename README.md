@@ -1,6 +1,6 @@
 ## f3sys
 
-custom 32-bit x86 OS project in C, NASM, C++
+custom 32-bit x86 OS project in C and ASM
 
 <img width="49%" src="https://felixt.github.io/img/OS8.png">
 
@@ -58,26 +58,37 @@ Graphics performance seems best using `-display gtk`
 
 #### boot
 
-Stage 0 bootloader loads and jumps to stage 1 bootloader. VESA video mode is set, system is switched to 32 bit protected mode, kernel is loaded to 0x1000000 then jumped to.
+Stage 0 bootloader loads and jumps to stage 1 bootloader. VESA video mode is set, system is switched to 32 bit protected mode, kernel is loaded to 0x100000 then jumped to.
 
 Kernel init sequence (cmain) sets up core kernel subsystems and enables task switching.
 
 #### memory
 
-Kernel (identity mapped): 0x1000000 - 0x1060000
+##### physical
 
-Unified kernel/user heap (physical, identity mapped): 0x1060000 - 0x3060000 (32MB)
+0x100000 - 0x388000: reserved for kernel (kernel binary, boot + double fault stacks, heap allocator, kernel page tables)
 
-Heap is mapped to a process's page directory via demand paging. Each task has its own kernel stack that lives in the heap.
+0x1000000 - end of usable memory: unified kernel/user heap (maximum 752mb)
 
-Initial/boot kernel stack (identity mapped): 0x160000 - 0x164000
+##### virtual
 
-Per task program stack (vmem): 0xC0000000 + slot * 0x4000, slot is the thread number within a process (or the task id for binaries)
+vm is tracked by the kernel via `vm_region_t` objects
 
-Per process VM regions (vmem): 0xA0000000 - 0xC0000000. Shared memory, DMA buffers & PCI devices (MMIO) are mapped here via handles.
+0x100000 - 0x388000: kernel (identity mapped)
 
-Per process anonymous memory (`vm_alloc`, vmem): 0xD0000000 - 0xF0000000, demand paged.
+[0x388000 - 0xA0000000: may be used by elf loaded programs]
 
+0xA0000000 - 0xB0000000: general process vmem (mapped handles, window framebuffers)
+
+0xB0000000 - 0xB1000000: stacks for process threads
+
+0xB1000000 - 0xB2000000: sbrk / legacy heap (demand paged)
+
+0xB2000000 - 0xC0000000: vm_alloc / heap backed anonymous regions (demand paged)
+
+0xC0000000 - 0xF0000000: kmem / kernel view of physical memory from 0x0
+
+0xF0000000 - 0xFF000000: vm_kalloc / kernel anonymous regions (used for screen framebuffer)
 
 #### kernel
 

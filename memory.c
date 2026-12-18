@@ -23,7 +23,7 @@ static kcache_t mem128_cache;
 static kcache_t mem256_cache;
 static kcache_t mem512_cache;
 
-bool mem_high_half = false; // whether kmalloc/kheap_virtual should return kvmem pointers or physical pointers
+bool kmem_return_virt = false; // whether kmem (kmalloc/kheap_virtual) returns phys or virt pointers
 
 static void memory_unreserve(uint32_t offset, int bytes);
 
@@ -53,8 +53,7 @@ void memory_init(e820_entry_t *e820_table) {
       usable_end = max(usable_end, end);
    }
 
-   // heap is identity mapped, so limit to 128mb to avoid conflict with default elf load addr
-   usable_end = min(usable_end, 0x8000000);
+   usable_end = min(usable_end, V_KERNEL_PHYS_END - V_KERNEL_START); // limited by how much phys mem can be mapped into kmem
 
    block_count = (usable_end - HEAP_KERNEL)/PAGE_SIZE;
    sprintf(buf, "Usable size: 0x%h / Block count: %i\n", usable_end - HEAP_KERNEL, block_count);
@@ -124,7 +123,7 @@ extern void debug_printf(char *format, ...);
 
 void kfree(void *mem) {
    if(!mem) return;
-   uint32_t addr = (uint32_t)kheap_physical(mem);
+   uint32_t addr = (uint32_t)kmem_phys(mem);
 
    int blockStart = ((int)addr-(int)HEAP_KERNEL)/PAGE_SIZE;
    if(!valid_block(blockStart)) {
@@ -193,7 +192,7 @@ void *kmalloc_type(int bytes, mem_type_t type) {
       if(blockLength == noBlocks) {
          set_blocks(blockStart, noBlocks, true, type);
          if(blockStart == head) head = next_free(blockStart + noBlocks);
-         return kheap_virtual((void*)(HEAP_KERNEL + blockStart*PAGE_SIZE));
+         return kmem_virt(HEAP_KERNEL + blockStart*PAGE_SIZE);
       }
    }
    return NULL;
@@ -221,21 +220,21 @@ void *kmalloc(int bytes) {
    return kmalloc_type(bytes, MEM_HEAP);
 }
 
-void *kheap_physical(void *ptr) {
-   if(!ptr) return NULL;
-   if((uint32_t)ptr < V_KERNEL_START) return ptr;
-   return (void*)(ptr - V_KERNEL_START);
+paddr_t kmem_phys(void *ptr) {
+   if(!ptr) return (paddr_t)NULL;
+   if((uint32_t)ptr < V_KERNEL_START) return (paddr_t)ptr;
+   return (paddr_t)ptr - V_KERNEL_START;
 }
 
-void *kheap_virtual(void *phys) {
+void *kmem_virt(paddr_t phys) {
    if(!phys) return NULL;
-   if(!mem_high_half) return phys;
+   if(!kmem_return_virt) return (void*)phys;
    return (void*)(phys + V_KERNEL_START);
 }
 
 // returns phys address, guaranteed to be aligned and continuous
-void *page_alloc(int bytes) {
-   return kheap_physical(kmalloc_type(bytes, MEM_HEAP));
+paddr_t page_alloc(int bytes) {
+   return kmem_phys(kmalloc_type(bytes, MEM_HEAP));
 }
 
 uint32_t *memory_get_bitmap() {

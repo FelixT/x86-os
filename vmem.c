@@ -2,7 +2,7 @@
 #include "memory.h"
 #include <stddef.h>
 
-static vm_space_t kernel_space = { .dir = NULL, .user = false, .regions = NULL, .start = VM_KERNEL_START, .end = VM_KERNEL_END, .no_allocated = 0 };
+static vm_space_t kernel_space = { .dir = NULL, .user = false, .regions = NULL, .start = V_KERNEL_START, .end = VM_KERNEL_END, .no_allocated = 0 };
 
 void vm_init() {
    kernel_space.dir = page_get_kernel_pagedir();
@@ -105,7 +105,7 @@ void vm_free(vm_space_t *space, vm_region_t *region) {
       mem_unreserve(region->reserved);
    if(region->inst)
       kobj_release_ref(region->inst);
-   if(region->type == VM_PROG || region->type == VM_HEAP) {
+   if(region->type == VM_PROG || region->type == VM_HEAP || region->type == VM_SBRK || region->type == VM_CHECKCMD) {
       for(uint32_t i = 0; i < region->size; i += PAGE_SIZE) {
          uint32_t v_addr = region->vaddr + i;
          int r = page_checkmapping(space->dir, v_addr);

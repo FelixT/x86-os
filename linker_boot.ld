@@ -2,8 +2,8 @@ ENTRY(kmain)
 OUTPUT_FORMAT(binary)
 
 MEMORY {
-    ram : org = 0x7e00, len = 63K
- }
+    ram : org = 0x7e00, len = 63488 # matches make_hd.sh (64000 - 512 stage 0)
+}
 
 SECTIONS {
     . = 0x7e00;

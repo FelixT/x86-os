@@ -12,20 +12,20 @@ bool dma_map(kobj_inst_t *inst, int index, kobj_mapping_t *mapping) {
    return true;
 }
 
-kobj_handle_t dma_create(int size, process_t *process, uint32_t *paddr) {
+kobj_handle_t dma_create(int size, process_t *process, paddr_t *paddr) {
    if(size <= 0) return -1;
-   uint8_t *mem = page_alloc(size); // page_alloc guarantees continuous mem
+   paddr_t mem = page_alloc(size); // page_alloc guarantees continuous mem
    dma_t *dma = kmalloc(sizeof(dma_t));
    kobj_inst_t *inst = dma ? create_kobj_inst(KOBJ_DMA, dma) : NULL;
    if(!mem || !dma || !inst) {
       debug_printf("dma_create failed: ran out of mem\n");
       if(inst) kfree(inst);
-      if(mem) kfree(mem);
+      if(mem) kfree(kmem_virt(mem));
       if(dma) kfree(dma);
       return -1;
    }
-   memset(kheap_virtual(mem), 0, size); // don't leak stale heap contents
-   *paddr = (uint32_t)mem;
+   memset(kmem_virt(mem), 0, size); // don't leak stale heap contents
+   *paddr = mem;
    dma->paddr = *paddr;
    dma->size = size;
    

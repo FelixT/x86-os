@@ -6,7 +6,7 @@
 
 typedef struct shared_block_t {
    uint32_t size;
-   uint32_t paddr;
+   paddr_t paddr;
 } shared_block_t;
 
 kobj_handle_t shared_create(process_t *process, uint32_t size);

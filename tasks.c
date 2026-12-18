@@ -99,7 +99,6 @@ process_t *create_process(uint32_t entry, uint32_t size, bool privileged) {
    if(!process) return NULL;
    process->uid = process_uid_counter++;
    process->prog_entry = entry;
-   process->prog_start = entry;
    process->prog_size = size;
    process->privileged = privileged;
    process->vmem_start = 0;
@@ -129,7 +128,7 @@ process_t *create_process(uint32_t entry, uint32_t size, bool privileged) {
 static bool create_task_stacks(task_state_t *task) {
    // lazy allocated stacks
    if(!task->stack_base) {
-      void *stack = page_alloc(TASK_STACK_SIZE - 0x1000); // don't need to allocate physical memory for page guard
+      paddr_t stack = page_alloc(TASK_STACK_SIZE - 0x1000); // don't need to allocate physical memory for page guard
       if(!stack) {
          debug_printf("couldn't allocate stack for task %i\n", task->task_id);
          return false;
@@ -151,7 +150,7 @@ static bool create_task_stacks(task_state_t *task) {
 int create_task_entry(int index, uint32_t entry, uint32_t size, bool privileged, process_t *process) {
    if(!create_task_stacks(&tasks[index]))
       return -1;
-   memset(kheap_virtual((void*)tasks[index].stack_base), 0, TASK_STACK_SIZE - 0x1000); // clear stack
+   memset(kmem_virt(tasks[index].stack_base), 0, TASK_STACK_SIZE - 0x1000); // clear stack
 
    kqueue_init(&tasks[index].event_queue, &tasks[index].event_buf, EVENT_QUEUE_SIZE, sizeof(task_event_t));
 
@@ -205,8 +204,7 @@ int create_task_entry(int index, uint32_t entry, uint32_t size, bool privileged,
 // (kernel stack is in heap so already mapped to kernel)
 bool task_map_stack(task_state_t *task, int thread_no) {
    page_dir_entry_t *dir = task->process->page_dir;
-   int slot = (dir == page_get_kernel_pagedir()) ? task->task_id : thread_no;
-   task->v_stack_start = V_STACKS_START + slot*TASK_STACK_SIZE;
+   task->v_stack_start = V_STACKS_START + thread_no*TASK_STACK_SIZE;
 
    if(!process_alloc_vm_at(task->process, VM_STACK, task->v_stack_start, TASK_STACK_SIZE, VM_FLAG_WRITE, NULL)) // reserves the region - todo: dynamic sizing
       return false;
@@ -356,11 +354,8 @@ void task_reset_windows(int task) {
 }
 
 static void cleanup_checkcmd_args(process_t *process, char *buffer) {
-   if(!buffer) return;
-   uint32_t phys = page_getphysical(process->page_dir, (uint32_t)buffer);
-   process_unmap_vm(process, (uint32_t)buffer);
-   if(phys != (uint32_t)-1)
-      kfree((void*)phys);
+   if(buffer)
+      process_unmap_vm(process, (uint32_t)buffer); // also frees the buffer
 }
 
 static void free_event_queue(task_state_t *task) {
@@ -375,15 +370,6 @@ static void free_event_queue(task_state_t *task) {
 static void end_process(process_t *process, int status) {
    task_state_t *main_thread = process->threads[0];
    task_reset_windows(main_thread->task_id);
-
-   // free heap
-   if(process->heap_end > process->heap_start) {
-      for(uint32_t addr = process->heap_start; addr < process->heap_end; addr+=PAGE_SIZE) {
-         uint32_t phys = page_getphysical(process->page_dir, addr);
-         if(phys != (uint32_t)-1)
-            kfree((void*)phys);
-      }
-   }
 
    // free kernel objs
    process_release_kobjs(process);
@@ -951,7 +937,7 @@ bool launch_kthread(void *func, char *name, bool run) {
 }
 
 bool is_kthread(task_state_t *task) {
-   return task->in_syscall && task->process && !task->process->prog_start && task->process->page_dir == page_get_kernel_pagedir();
+   return task->in_syscall && task->process && task->process->page_dir == page_get_kernel_pagedir();
 }
 
 task_state_t *gettasks() {
@@ -1348,17 +1334,17 @@ bool task_demand_map(process_t *process, uint32_t addr) {
    bool from_reserve = region && region->type == VM_HEAP && region->reserved > 0;
    if(from_reserve)
       mem_unreserve(1);
-   uint8_t *page = page_alloc(PAGE_SIZE); // returns physical addr
+   paddr_t page = page_alloc(PAGE_SIZE); // returns physical addr
    if(!page) {
       if(from_reserve) mem_reserve(1);
       debug_printf("demand paging: system ran out of physical memory\n");
       return false;
    }
-   memset(kheap_virtual(page), 0, PAGE_SIZE); // zero mem
+   memset(kmem_virt(page), 0, PAGE_SIZE); // zero mem
 
    if(!map(process->page_dir, (uint32_t)page, addr, 1, 1, 0)) {
       debug_printf("demand paging: couldn't map 0x%h\n", addr);
-      kfree(page);
+      kfree(kmem_virt(page));
       if(from_reserve) mem_reserve(1);
       return false;
    }

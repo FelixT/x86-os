@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include "surface_t.h"
 #include "windowobj.h"
+#include "memory.h"
 
 #define TEXT_BUFFER_LENGTH 128
 #define CMD_HISTORY_LENGTH 10
@@ -36,7 +37,7 @@ typedef struct gui_window_t {
    bool hovering;
    uint16_t bgcolour; // default
    uint16_t txtcolour; // default
-   uint16_t *framebuffer; // physical addr
+   paddr_t framebuffer; // physical addr
    uint32_t framebuffer_size; // width*(height-titlebar_height)*sizeof(uint16_t)
    int scrollable_content_height; // excludes titlebar height
    int scrolledY;

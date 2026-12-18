@@ -632,17 +632,22 @@ void window_set_scrollable_height(registers_t *regs, gui_window_t *window, int h
             vm_region_t *region = window_buffer_region(task_state->process, (uint32_t)window->framebuffer);
             if(!region) {
                region = process_alloc_vm(task_state->process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
-               if(region)
-                  map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0);
-               else
-                  debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
+               if(region) {
+                  if(!map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0)) {
+                     process_unmap_vm(task_state->process, region->vaddr);
+                     region = NULL;
+                  }
+               }
             }
             if(region) {
                uint32_t args[4] = { region->vaddr, w, h, get_cindex_from_window(task_state, window) };
                window_clearbuffer(window, window->bgcolour);
                task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
+            } else {
+               debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
             }
-         }
       }
+      }
+
    }
 }

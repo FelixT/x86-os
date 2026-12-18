@@ -92,8 +92,7 @@ typedef struct process_obj_t {
 // process struct - shared between threads
 typedef struct process_t {
    uint32_t uid;
-   uint32_t prog_start; // physical addr of start of program
-   uint32_t prog_entry; // addr of program entry point, may be different from prog_start
+   uint32_t prog_entry; // addr of program entry point
    uint32_t prog_size;
    bool privileged;
    int window; // the task's main window. additional windows are children of this
@@ -131,7 +130,7 @@ typedef struct task_state_t {
    int pending_kill_status;
    int task_id;
    uint32_t task_uid;
-   uint32_t stack_base; // phys address of stack allocation (mapped above the guard to v_stack_start+0x1000)
+   paddr_t stack_base; // phys address of stack allocation (mapped above the guard to v_stack_start+0x1000)
    uint32_t v_stack_start; // vaddr
    uint32_t kernel_stack_top; // kernel vaddr
    uint32_t kernel_esp; // kernel stack pointer (0 if not parked in kernel)

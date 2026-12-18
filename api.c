@@ -267,7 +267,10 @@ void api_return_framebuffer(registers_t *regs) {
       region = process_alloc_vm(get_current_process(), VM_WINDOW, size, VM_FLAG_WRITE, NULL);
       if(!region) return;
       // map to task
-      map_size(get_current_task_pagedir(), framebuffer, region->vaddr, region->size, 1, 1, 0);
+      if(!map_size(get_current_task_pagedir(), framebuffer, region->vaddr, region->size, 1, 1, 0)) {
+         process_unmap_vm(get_current_process(), region->vaddr);
+         return;
+      }
    }
    regs->ebx = region->vaddr;
    regs->ecx = window->surface.width;
@@ -1487,7 +1490,6 @@ void api_get_tasks(registers_t *regs) {
       api_task->process_uid = process->uid;
       api_task->heap_start = process->heap_start;
       api_task->heap_end = process->heap_end;
-      api_task->prog_start = process->prog_start;
       api_task->prog_entry = process->prog_entry;
       api_task->prog_size = process->prog_size;
       api_task->vmem_start = process->vmem_start;

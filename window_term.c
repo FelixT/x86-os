@@ -115,22 +115,21 @@ void window_term_return(void *window) {
          task_state_t *task = &gettasks()[taskIndex];
          vm_region_t *region = process_alloc_vm(task->process, VM_CHECKCMD, TEXT_BUFFER_LENGTH, 0, NULL);
          if(!region) return;
-         char *buffer = (char*)page_alloc(TEXT_BUFFER_LENGTH);
+         paddr_t buffer = page_alloc(TEXT_BUFFER_LENGTH);
          if(!buffer) {
             process_unmap_vm(task->process, region->vaddr);
             return;
          }
-         strcpy_fixed(kheap_virtual(buffer), selected->text_buffer, selected->text_index);
-         ((char*)kheap_virtual(buffer))[selected->text_index] = '\0';
+         strcpy_fixed(kmem_virt(buffer), selected->text_buffer, selected->text_index);
+         ((char*)kmem_virt(buffer))[selected->text_index] = '\0';
          uint32_t args[1] = { region->vaddr };
-         if(!map_size(task->process->page_dir, (uint32_t)buffer, region->vaddr, region->size, 1, 0, 0)) {
+         if(!map_size(task->process->page_dir, buffer, region->vaddr, region->size, 1, 0, 0)) {
             process_unmap_vm(task->process, region->vaddr);
-            kfree(buffer);
+            kfree(kmem_virt(buffer));
             return;
          }
          if(!wm_call_subroutine(task, E_CHECKCMD, (uint32_t)selected->checkcmd_func, args, 1)) {
-            process_unmap_vm(task->process, region->vaddr);
-            kfree(buffer);
+            process_unmap_vm(task->process, region->vaddr); // also frees buffer
          }
       }
    } else {
@@ -546,7 +545,7 @@ void term_cmd_regions(char *arg) {
       region = process->vm_space.regions;
    }
 
-   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "framebuffer", "window", "checkcmd", "reserved"};
+   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "framebuffer", "window", "checkcmd", "kmem", "reserved"};
    while(region) {
       window_term_printf("0x%h-0x%h type %u (%s) flags 0x%h\n", region->vaddr, region->vaddr+region->size, region->type, region_types[region->type], region->flags);
       region = region->next;

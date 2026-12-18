@@ -496,8 +496,8 @@ void window_close(int windowIndex, bool end) {
       window->cmd_history[i] = NULL;
    if(window->framebuffer)
       window_unmap_buffer((uint32_t)window->framebuffer);
-   kfree(window->framebuffer);
-   window->framebuffer = NULL;
+   kfree(kmem_virt(window->framebuffer));
+   window->framebuffer = (paddr_t)NULL;
 
    // free window objects
    for(int i = 0; i < window->window_object_count; i++) {
@@ -589,14 +589,14 @@ bool window_init(gui_window_t *window) {
    uint32_t size = window->width*(window->height-TITLEBAR_HEIGHT)*2;
 
    window->framebuffer_size = size;
-   window->framebuffer = (uint16_t*)page_alloc(size);
+   window->framebuffer = page_alloc(size);
    if(!window->framebuffer) return false;
    
    surface_t surface;
    surface.width = window->width;
    surface.height = window->height - TITLEBAR_HEIGHT;
    surface.pitch = window->width;
-   surface.buffer = (uint16_t*)kheap_virtual(window->framebuffer);
+   surface.buffer = (uint16_t*)kmem_virt(window->framebuffer);
    window->surface = surface;
 
    window_clearbuffer(window, wm_settings.default_window_bgcolour);
@@ -802,7 +802,7 @@ void window_draw_outline(gui_window_t *window, bool occlude) {
 }
 
 void window_draw_content_region(gui_window_t *window, int offsetX, int offsetY, int width, int height, bool do_occlude) {
-   if(window->framebuffer == NULL) return;
+   if(!window->framebuffer) return;
    if(window->closed || window->minimised) return;
 
    int winX = window->x;
@@ -2381,13 +2381,13 @@ bool window_resize(registers_t *regs, gui_window_t *window, int width, int heigh
 
    uint32_t size = width*(height-TITLEBAR_HEIGHT)*2;
    
-   uint16_t *framebuffer = (uint16_t*)page_alloc(size);
+   paddr_t framebuffer = page_alloc(size);
    if(!framebuffer) return false;
    window->framebuffer = framebuffer;
    window->framebuffer_size = size;
    window->width = width;
    window->height = height;
-   window->surface.buffer = (uint16_t*)kheap_virtual(framebuffer);
+   window->surface.buffer = (uint16_t*)kmem_virt(framebuffer);
    window->surface.width = width;
    window->surface.height = height - TITLEBAR_HEIGHT;
    window->surface.pitch = width;
@@ -2445,11 +2445,16 @@ bool window_resize(registers_t *regs, gui_window_t *window, int width, int heigh
       int w = width - (window->scrollbar && window->scrollbar->visible ? 14 : 0);
       int h = height - TITLEBAR_HEIGHT;
       vm_region_t *region = process_alloc_vm(task_state->process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
+      if(region) {
+         if(!map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0)) {
+            process_unmap_vm(task_state->process, region->vaddr);
+            region = NULL;
+         }
+      }
       if(!region) {
          debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
          return true; // resize still went through
       }
-      map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0);
       uint32_t args[4] = { region->vaddr, w, h, get_cindex_from_window(task_state, window) };
       if(regs)
          task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);

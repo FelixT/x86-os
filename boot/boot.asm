@@ -54,7 +54,7 @@ read_kernel:
 
    mov dl, 0x80 ; read from hard drive
    mov ah, 0x02 ; 'read sectors from drive'
-   mov al, 127 ; number of sectors to read: 127=63.5KiB
+   mov al, 124 ; number of sectors to read: 124=63488
    mov ch, 0 ; cyclinder no
    mov cl, 2 ; sector no [starts at 1]
    mov dh, 0 ; head no

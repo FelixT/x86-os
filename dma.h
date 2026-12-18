@@ -14,7 +14,7 @@ typedef struct dma_t {
    int size;
 } dma_t;
 
-kobj_handle_t dma_create(int size, process_t *process, uint32_t *paddr);
+kobj_handle_t dma_create(int size, process_t *process, paddr_t *paddr);
 void dma_cleanup(kobj_inst_t *inst);
 bool dma_map(kobj_inst_t *inst, int index, kobj_mapping_t *mapping);
 

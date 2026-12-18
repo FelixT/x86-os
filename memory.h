@@ -53,11 +53,11 @@
 
 #define V_KERNEL_START 0xC0000000
 
-// 0xC0000000 - 0xC8000000 is physical mem 0x0 - 0x8000000 (matching current 128mb phys mem limit)
-#define V_KERNEL_PHYS_END 0xC8000000
+// 0xC0000000 - 0xF0000000 contains physical mem from 0x0, giving 768mb
+#define V_KERNEL_PHYS_END 0xF0000000
 
-#define VM_KERNEL_START 0xC8000000
-#define VM_KERNEL_END   0xD8000000
+#define VM_KERNEL_START 0xF0000000
+#define VM_KERNEL_END   0xFF000000
 
 typedef enum {
    MEM_FREE,
@@ -75,11 +75,13 @@ typedef struct e820_entry_t {
    uint32_t type;
 } __attribute__((packed)) e820_entry_t;
 
+typedef uint32_t paddr_t;
+
 void kfree(void *mem);
 void memory_init(e820_entry_t *e820_table);
 void *kmalloc(int bytes);
 void *kmalloc_type(int bytes, mem_type_t type);
-void *page_alloc(int bytes);
+paddr_t page_alloc(int bytes);
 void memcpy_fast(void *dest, const void *src, size_t bytes);
 int get_allocated_blocks();
 int get_block_count();
@@ -87,7 +89,7 @@ uint32_t *memory_get_bitmap();
 uint8_t *memory_get_status();
 bool mem_reserve(int pages); // reserve pages for later allocation
 void mem_unreserve(int pages);
-void *kheap_physical(void *ptr);
-void *kheap_virtual(void *phys);
+paddr_t kmem_phys(void *ptr);
+void *kmem_virt(paddr_t phys);
 
 #endif

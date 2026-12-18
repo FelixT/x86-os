@@ -124,8 +124,7 @@ typedef struct api_task_t {
    uint32_t process_uid;
    uint32_t heap_start; // heap/end of ds (vmem location)
    uint32_t heap_end;
-   uint32_t prog_start; // physical addr of start of program
-   uint32_t prog_entry; // addr of program entry point, may be different from prog_start
+   uint32_t prog_entry; // addr of program entry point
    uint32_t prog_size;
    uint32_t vmem_start; // virtual address where program is loaded
    uint32_t vmem_end;

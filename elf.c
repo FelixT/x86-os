@@ -114,9 +114,9 @@ static int elf_load(uint8_t *prog, uint32_t size) {
       // write each page
       for(uint32_t v_addr = v_start; v_addr < v_end; v_addr += PAGE_SIZE) {
          int status = page_checkmapping(dir, v_addr); // check if already mapped
-         void *p_mem;
+         paddr_t p_mem;
          if(status == PAGE_USERRW || status == PAGE_USERREAD) {
-            p_mem = (void*)page_getphysical(dir, v_addr);
+            p_mem = page_getphysical(dir, v_addr);
             if(v_flags & VM_FLAG_WRITE && status != PAGE_USERRW) {
                if(!map(dir, (uint32_t)p_mem, v_addr, 1, 1, 0)) {
                   debug_printf("elf_load: failed to remap page 0x%h rw\n", v_addr);
@@ -131,10 +131,10 @@ static int elf_load(uint8_t *prog, uint32_t size) {
                task_abort_setup(task_index);
                return -1;
             }
-            memset(kheap_virtual(p_mem), 0, PAGE_SIZE);
+            memset(kmem_virt(p_mem), 0, PAGE_SIZE);
             if(!map(dir, (uint32_t)p_mem, v_addr, 1, (v_flags & VM_FLAG_WRITE)>0, 0)) {
                debug_printf("elf_load: failed to map page 0x%h\n", v_addr);
-               kfree(p_mem);
+               kfree(kmem_virt(p_mem));
                task_abort_setup(task_index);
                return -1;
             }
@@ -148,7 +148,7 @@ static int elf_load(uint8_t *prog, uint32_t size) {
          uint32_t lo = max(v_addr, ph->p_vaddr);
          uint32_t hi = min(v_addr + PAGE_SIZE, ph->p_vaddr + ph->p_filesz);
          if(hi > lo)
-            memcpy_fast((uint8_t*)kheap_virtual(p_mem) + (lo - v_addr), prog + ph->p_offset + (lo - ph->p_vaddr), hi - lo);
+            memcpy_fast((uint8_t*)kmem_virt(p_mem) + (lo - v_addr), prog + ph->p_offset + (lo - ph->p_vaddr), hi - lo);
       }
    }
 
