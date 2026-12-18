@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 typedef struct {
-   uint32_t buffer;
+   uint16_t *buffer;
    int width;
    int height;
    int pitch; // pixels per row

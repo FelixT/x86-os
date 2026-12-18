@@ -261,18 +261,20 @@ void api_return_framebuffer(registers_t *regs) {
       return;
    }
 
-   gui_window_t *window = api_get_cwindow(regs->ebx);
-   if(!window) {
-      regs->ebx = (uint32_t)NULL;
-      return;
-   }
+   int w = regs->ebx;
+   regs->ebx = (uint32_t)NULL;
+   gui_window_t *window = api_get_cwindow(w);
+   if(!window) return;
    uint32_t framebuffer = (uint32_t)window->framebuffer;
    uint32_t size = window->framebuffer_size;
-   // map to task
-   for(uint32_t i = framebuffer/0x1000; i < (framebuffer+size+0xFFF)/0x1000; i++) {
-      map(get_current_task_pagedir(), i*0x1000, i*0x1000, 1, 1, 0);
+   vm_region_t *region = window_buffer_region(get_current_process(), framebuffer);
+   if(!region) {
+      region = process_alloc_vm(get_current_process(), VM_WINDOW, size, VM_FLAG_WRITE, NULL);
+      if(!region) return;
+      // map to task
+      map_size(get_current_task_pagedir(), framebuffer, region->vaddr, region->size, 1, 1, 0);
    }
-   regs->ebx = framebuffer;
+   regs->ebx = region->vaddr;
    regs->ecx = window->surface.width;
    regs->edx = window->surface.height;
 }

@@ -70,7 +70,7 @@ uint32_t bmp_filesize(uint8_t *bmp) {
 void bmp_draw(uint8_t *bmp, surface_t *surface, int x, int y, bool whiteIsTransparent, int scale) {
    if(scale < 1) return;
 
-   uint16_t *framebuffer = (uint16_t*)surface->buffer;
+   uint16_t *framebuffer = surface->buffer;
    int minX = 0, minY = 0;
    int screenWidth = surface->width;
    int screenHeight = surface->height;

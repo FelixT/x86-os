@@ -81,7 +81,6 @@ void setSelectedWindowIndex(int index);
 int getWindowCount();
 void windowmgr_init();
 void debug_writestr(char *str);
-void debug_writeuint(uint32_t num);
 void debug_writehex(uint32_t num);
 void debug_printf(char *format, ...);
 gui_window_t *getWindow(int index);
@@ -110,5 +109,7 @@ void window_disable(gui_window_t *window);
 windowmgr_settings_t *windowmgr_get_settings();
 int get_cindex(task_state_t *task);
 int get_cindex_from_window(task_state_t *task, gui_window_t *window);
+vm_region_t *window_buffer_region(process_t *process, uint32_t fb_paddr);
+void window_unmap_buffer(uint32_t fb_paddr);
 
 #endif

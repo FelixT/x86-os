@@ -18,17 +18,19 @@ void draw_clear_clip() {
 }
 
 static inline void setpixel(surface_t *surface, int index, int colour) {
-   ((uint16_t*)surface->buffer)[index] = colour;
+   surface->buffer[index] = colour;
 }
 
 void setpixelb(surface_t *surface, int index, int colour, int *buffer, int count, bool restore) {
    if(buffer != NULL) {
-      if(restore)
+      if(restore) {
+         if(surface->buffer[index] != (uint16_t)colour) return;
          colour = buffer[count];
-      else
-         buffer[count] = ((uint16_t*)(surface->buffer))[index];
+      } else {
+         buffer[count] = surface->buffer[index];
+      }
    }
-   ((uint16_t*)surface->buffer)[index] = colour;
+   surface->buffer[index] = colour;
 }
 
 // clip to surface + clipping, false if nothing to draw

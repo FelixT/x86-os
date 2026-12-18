@@ -97,7 +97,6 @@ void gui_drawrect(uint16_t colour, int x, int y, int width, int height);
 void gui_writestrat(char *c, uint16_t colour, int x, int y);
 void gui_draw();
 void gui_redrawall();
-void gui_drawline(uint16_t colour, int x, int y, bool vertical, int length);
 void gui_drawcharat(char c, uint16_t colour, int x, int y);
 void gui_cursor_draw();
 void gui_cursor_save_bg();
@@ -115,7 +114,6 @@ uint32_t gui_get_framebuffer_size();
 gui_window_t *gui_get_windows();
 size_t gui_get_width();
 size_t gui_get_height();
-uint32_t gui_get_window_framebuffer(int windowIndex);
 surface_t *gui_get_surface(); 
 
 void gui_showtimer(int number);

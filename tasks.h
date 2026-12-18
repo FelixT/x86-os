@@ -211,6 +211,7 @@ int get_current_task_window();
 int get_task_window(int task);
 int get_current_task();
 task_state_t *get_current_task_state();
+process_t *get_current_process();
 page_dir_entry_t *get_current_task_pagedir();
 int get_task_from_window(int windowIndex);
 int get_free_task_index();

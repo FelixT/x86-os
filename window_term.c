@@ -334,13 +334,6 @@ void term_cmd_test() {
    window_term_printf("\nFramebuffer 0x%h - 0x%h <size 0x%h>", framebuffer, framebuffer + gui_get_framebuffer_size(), gui_get_framebuffer_size());
 }
 
-void term_cmd_fat() {
-   if(fat_setup())
-      window_term_printf("\nFAT re-initialised");
-   else
-      window_term_printf("\nFAT init failed");
-}
-
 void term_cmd_desktop() {
    if(windowmgr_get_settings()->desktop_enabled)
       windowmgr_get_settings()->desktop_enabled = false;
@@ -562,7 +555,7 @@ void term_cmd_regions(char *arg) {
       region = process->vm_space.regions;
    }
 
-   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "framebuffer", "reserved"};
+   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "framebuffer", "window", "reserved"};
    while(region) {
       window_term_printf("0x%h-0x%h type %u (%s) flags 0x%h\n", region->vaddr, region->vaddr+region->size, region->type, region_types[region->type], region->flags);
       region = region->next;

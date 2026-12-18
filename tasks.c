@@ -24,7 +24,8 @@ uint32_t task_event_counter = 0; // incremented on start/end
 
 static vm_region_range_t vm_ranges[] = {
    [VM_KOBJ] = { .start = VM_START, .end = VM_END },
-   [VM_HEAP] = { .start = V_HEAP_START, .end = V_HEAP_END }
+   [VM_HEAP] = { .start = V_HEAP_START, .end = V_HEAP_END },
+   [VM_WINDOW] = { .start = VM_START, .end = VM_END }
 };
 
 // can be swapped to after interrupt finishes
@@ -1031,6 +1032,10 @@ int get_current_task() {
 
 task_state_t *get_current_task_state() {
    return &tasks[current_task];
+}
+
+process_t *get_current_process() {
+   return get_current_task_state()->process;
 }
 
 page_dir_entry_t *get_current_task_pagedir() {

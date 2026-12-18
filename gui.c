@@ -40,16 +40,12 @@ static inline void set_framebuffer(int index, uint16_t colour) {
    if(index < 0 || index >= surface.pitch*surface.height) {
       //window_writestr("Attempted to write outside framebuffer bounds\n", 0, 0);
    } else {
-      ((uint16_t*)surface.buffer)[index] = colour;
+      surface.buffer[index] = colour;
    }
 }
 
 void gui_drawrect(uint16_t colour, int x, int y, int width, int height) {
    draw_rect(&surface, colour, x, y, width, height);
-}
-
-void gui_drawline(uint16_t colour, int x, int y, bool vertical, int length) {
-   draw_line(&surface, colour, x, y, vertical, length);
 }
 
 void gui_clear(uint16_t colour) {
@@ -169,7 +165,7 @@ void gui_launch() {
    font_letter = (int*)kmalloc(PAGE_SIZE);
 
    // reserve framebuffer memory so malloc can't assign it
-   memory_reserve(surface.buffer, gui_get_framebuffer_size());
+   memory_reserve((uint32_t)surface.buffer, gui_get_framebuffer_size());
 
    //gui_clear(gui_bg);
    font_init();
@@ -248,7 +244,7 @@ void mouse_enable() {
 // cursor always draws straight to the screen, even while the wm is compositing into draw_buffer
 void gui_cursor_save_bg() {
    if(gui_cursor_shown) return;
-   uint16_t *terminal_buffer = (uint16_t*) main_surface.buffer;
+   uint16_t *terminal_buffer = main_surface.buffer;
    for(int y = gui_mouse_y; y < gui_mouse_y + getFont()->height; y++) {
       for(int x = gui_mouse_x; x < gui_mouse_x + getFont()->width; x++) {
          if(x >= 0 && x < (int)main_surface.width && y >=0 && y < (int)main_surface.height)
@@ -262,7 +258,7 @@ void gui_cursor_save_bg() {
 
 void gui_cursor_restore_bg() {
    if(!gui_cursor_shown) return;
-   uint16_t *terminal_buffer = (uint16_t*) main_surface.buffer;
+   uint16_t *terminal_buffer = main_surface.buffer;
    for(int y = cursor_oldy; y < cursor_oldy + getFont()->height; y++) {
       for(int x = cursor_oldx; x < cursor_oldx + getFont()->width; x++) {
          if(x >= 0 && x < (int)main_surface.width && y >= 0 && y < (int)main_surface.height)
@@ -375,7 +371,7 @@ void mouse_rightclick() {
 }
 
 uint16_t *gui_get_framebuffer() {
-   return (uint16_t*)surface.buffer;
+   return surface.buffer;
 }
 
 uint32_t gui_get_framebuffer_size() {
@@ -396,11 +392,6 @@ size_t gui_get_height() {
 
 surface_t *gui_get_surface() {
    return &surface;
-}
-
-uint32_t gui_get_window_framebuffer(int windowIndex) {
-   gui_window_t *window = getWindow(windowIndex);
-   return (uint32_t)window->framebuffer;
 }
 
 void gui_showtimer(int number) {

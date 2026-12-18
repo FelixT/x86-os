@@ -344,11 +344,6 @@ void debug_writestr(char *str) {
    window_writestr(str, 0, 0);
 }
 
-void debug_writeuint(uint32_t num) {
-   if(windowCount == 0) return;
-   window_writeuint(num, 0, 0);
-}
-
 void debug_writehex(uint32_t num) {
    if(windowCount == 0) return;
    char out[20];
@@ -506,10 +501,8 @@ void window_close(int windowIndex, bool end) {
    kfree(window->cmd_history[0]);
    for(int i = 0; i < CMD_HISTORY_LENGTH; i++)
       window->cmd_history[i] = NULL;
-   if(task_state && task_state->process && window->framebuffer) {
-      // unmap from process (identity mapped)
-      map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, (uint32_t)window->framebuffer, window->framebuffer_size, 0, 1, 0);
-   }
+   if(window->framebuffer)
+      window_unmap_buffer((uint32_t)window->framebuffer);
    kfree(window->framebuffer);
    window->framebuffer = NULL;
 
@@ -608,7 +601,7 @@ bool window_init(gui_window_t *window) {
    surface.width = window->width;
    surface.height = window->height - TITLEBAR_HEIGHT;
    surface.pitch = window->width;
-   surface.buffer = (uint32_t)window->framebuffer;
+   surface.buffer = (uint16_t*)window->framebuffer;
    window->surface = surface;
 
    window_clearbuffer(window, wm_settings.default_window_bgcolour);
@@ -695,7 +688,7 @@ int windowmgr_add() {
 
 // hide cursor if it overlaps with region about to be drawn to screen
 bool cursor_hide_region(int x, int y, int width, int height) {
-   if(!gui_cursor_shown || surface.buffer == (uint32_t)draw_buffer)
+   if(!gui_cursor_shown || surface.buffer == draw_buffer)
       return false;
    if(cursor_oldx >= x + width || cursor_oldx + getFont()->width <= x
    || cursor_oldy >= y + height || cursor_oldy + getFont()->height <= y)
@@ -834,7 +827,7 @@ void window_draw_content_region(gui_window_t *window, int offsetX, int offsetY, 
    height = maxY - offsetY;
 
    uint16_t *fb = gui_get_framebuffer();
-   uint16_t *winfb = window->framebuffer;
+   uint16_t *winfb = window->surface.buffer;
 
    bool cursor_hidden = cursor_hide_region(winX + offsetX, winY + offsetY, width, height);
 
@@ -910,7 +903,7 @@ void window_draw_content(gui_window_t *window, bool occlude) {
 void window_disable(gui_window_t *window) {
    for(int y = 0; y < window->height - TITLEBAR_HEIGHT; y+=2) {
       for(int x = 0; x < window->width; x+=2) {
-         window->framebuffer[y * window->width + x] = rgb16(150, 150, 150);
+         window->surface.buffer[y * window->width + x] = rgb16(150, 150, 150);
       }
    }
    window->disabled = true;
@@ -2114,7 +2107,7 @@ void windowmgr_draw() {
 void windowmgr_redrawall() {
    // draw to buffer
    surface_t screen = surface; // save old surface
-   surface.buffer = (uint32_t)draw_buffer;
+   surface.buffer = draw_buffer;
    surface.pitch = surface.width; // tightly packed
 
    gui_clear(gui_bg);
@@ -2135,7 +2128,7 @@ void windowmgr_redrawall() {
 
    // copy to display
    surface = screen; // restore
-   uint16_t *fb = (uint16_t*)surface.buffer;
+   uint16_t *fb = surface.buffer;
    if(surface.pitch == surface.width) {
       memcpy_fast(fb, draw_buffer, sizeof(uint16_t) * surface.width * surface.height);
    } else {
@@ -2153,7 +2146,7 @@ void windowmgr_redraw_rect(rect_t clip) {
 
    // draw to buffer
    surface_t screen = surface; // save old surface
-   surface.buffer = (uint32_t)draw_buffer;
+   surface.buffer = draw_buffer;
    surface.pitch = surface.width; // tightly packed
 
    draw_set_clip(clip);
@@ -2182,7 +2175,7 @@ void windowmgr_redraw_rect(rect_t clip) {
    surface = screen; // restore
    if(!clip_rect(&surface, &clip.x, &clip.y, &clip.w, &clip.h)) return;
    bool cursor_hidden = cursor_hide_region(clip.x, clip.y, clip.w, clip.h);
-   uint16_t *fb = (uint16_t*)surface.buffer;
+   uint16_t *fb = surface.buffer;
    for(int y = clip.y; y < clip.y + clip.h; y++)
       memcpy_fast(&fb[y * surface.pitch + clip.x], &draw_buffer[y * surface.width + clip.x], sizeof(uint16_t) * clip.w);
    cursor_show(cursor_hidden);
@@ -2353,6 +2346,30 @@ int get_window_index_from_pointer(gui_window_t *window) {
    return -1;
 }
 
+// temp solution, check for existing mapping of window framebuffer
+vm_region_t *window_buffer_region(process_t *process, uint32_t fb_paddr) {
+   vm_region_t *region = process->vm_space.regions;
+   while(region) {
+      if(region->type != VM_WINDOW || page_getphysical(process->page_dir, region->vaddr) != fb_paddr) {
+         region = region->next;
+         continue;
+      }
+      return region;
+   }
+   return NULL;
+}
+
+// remove window's mapping from every process
+void window_unmap_buffer(uint32_t fb_paddr) {
+   for(int i = 0; i < TOTAL_TASKS; i++) {
+      task_state_t *task = &gettasks()[i];
+      if(!task->enabled || !task->process) continue;
+      vm_region_t *region = window_buffer_region(task->process, fb_paddr);
+      if(!region) continue;
+      process_unmap_vm(task->process, region->vaddr);
+   }
+}
+
 bool window_resize(registers_t *regs, gui_window_t *window, int width, int height, bool callback) {
    width = max(width, 20);
    height = max(height, 20);
@@ -2362,7 +2379,8 @@ bool window_resize(registers_t *regs, gui_window_t *window, int width, int heigh
    width = min(width, maxwidth);
    height = min(height, maxheight);
 
-   uint16_t *old_framebuffer = window->framebuffer;
+   uint32_t old_fb_paddr = (uint32_t)window->framebuffer;
+   uint16_t *old_framebuffer = window->surface.buffer;
    int old_width = window->surface.width;
    int old_height = window->surface.height;
 
@@ -2376,18 +2394,11 @@ bool window_resize(registers_t *regs, gui_window_t *window, int width, int heigh
    if(window->y + height > screenbottom)
       window->y = screenbottom - height;
    
-   // unmap previous framebuffer
-   int index = get_window_index_from_pointer(window);
-   int task = get_task_from_window(index);
-   task_state_t *task_state = &gettasks()[task];
-   if(task > -1)
-      map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, (uint32_t)window->framebuffer, window->framebuffer_size, 0, 1, 0);
-
    window->framebuffer_size = new_framebuffer_size;
    window->framebuffer = new_framebuffer;
    window->width = width;
    window->height = height;
-   window->surface.buffer = (uint32_t)window->framebuffer;
+   window->surface.buffer = (uint16_t*)window->framebuffer;
    window->surface.width = width;
    window->surface.height = height - TITLEBAR_HEIGHT;
    window->surface.pitch = width;
@@ -2400,10 +2411,11 @@ bool window_resize(registers_t *regs, gui_window_t *window, int width, int heigh
    // copy window
    for(int x = 0; x < min_width; x++) {
       for(int y = 0; y < min_height; y++) {
-         window->framebuffer[x + window->surface.width*y] = old_framebuffer[x + old_width*y];
+         window->surface.buffer[x + window->surface.width*y] = old_framebuffer[x + old_width*y];
       }
    }
 
+   window_unmap_buffer(old_fb_paddr);
    kfree(old_framebuffer);
 
    bool scrollerhidden = false; // scrollbar is now hidden after resize
@@ -2432,11 +2444,19 @@ bool window_resize(registers_t *regs, gui_window_t *window, int width, int heigh
    }
 
    // call resize func if exists
-   if(callback && task > -1 && window->resize_func) {
+   int index = get_window_index_from_pointer(window);
+   int task = get_task_from_window(index);
+   task_state_t *task_state = task >= 0 ? &gettasks()[task] : NULL;
+   if(callback && task_state && window->resize_func) {
       int w = width - (window->scrollbar && window->scrollbar->visible ? 14 : 0);
       int h = height - TITLEBAR_HEIGHT;
-      uint32_t args[4] = { (uint32_t)window->framebuffer, w, h, get_cindex_from_window(task_state, window) };
-      map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, (uint32_t)window->framebuffer, window->framebuffer_size, 1, 1, 0);
+      vm_region_t *region = process_alloc_vm(task_state->process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
+      if(!region) {
+         debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
+         return true; // resize still went through
+      }
+      map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0);
+      uint32_t args[4] = { region->vaddr, w, h, get_cindex_from_window(task_state, window) };
       if(regs)
          task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
       else

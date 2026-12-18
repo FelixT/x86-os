@@ -361,11 +361,11 @@ void page_init() {
       while(true) {} // boot crash
    }
 
-   map_size(page_dir, gui_get_surface()->buffer, fb_region->vaddr, fb_region->size, 0, 1, 0);
+   map_size(page_dir, (uint32_t)gui_get_surface()->buffer, fb_region->vaddr, fb_region->size, 0, 1, 0);
    page_set_memtype(page_dir, fb_region->vaddr, fb_region->size, 1); // use write combining
    page_set_global(page_dir, fb_region->vaddr, fb_region->size, true);
 
-   gui_get_surface()->buffer = fb_region->vaddr; // use vaddr
+   gui_get_surface()->buffer = (uint16_t*)fb_region->vaddr; // use vaddr
 }
 
 uint32_t page_getphysical(page_dir_entry_t *dir, uint32_t vaddr) {

@@ -17,16 +17,6 @@
 #include "window_term.h"
 #include "lib/string.h"
 
-surface_t window_getsurface(int windowIndex) {
-   gui_window_t *window = &(gui_get_windows()[windowIndex]);
-   surface_t surface;
-   surface.width = window->width;
-   surface.height = window->height - TITLEBAR_HEIGHT;
-   surface.pitch = window->width;
-   surface.buffer = (uint32_t)window->framebuffer;
-   return surface;
-}
-
 // window action handlers
 
 void window_drag(gui_window_t *window, int x, int y, int relX, int relY) {
@@ -239,13 +229,7 @@ void window_release(gui_window_t *window, int x, int y) {
 // === window actions ===
 
 void window_drawcharat(char c, uint16_t colour, int x, int y, int windowIndex) {
-   surface_t surface = window_getsurface(windowIndex);
-   draw_char(&surface, c, colour, x, y);
-}
-
-void window_drawrect(uint16_t colour, int x, int y, int width, int height, int windowIndex) {
-   surface_t surface = window_getsurface(windowIndex);
-   draw_rect(&surface, colour, x, y, width, height);
+   draw_char(&getWindow(windowIndex)->surface, c, colour, x, y);
 }
 
 void window_writestrat(char *c, uint16_t colour, int x, int y, int windowIndex) {
@@ -257,7 +241,7 @@ void window_writestrat(char *c, uint16_t colour, int x, int y, int windowIndex) 
 }
 
 void window_clearbuffer(gui_window_t *window, uint16_t colour) {
-   memset16(window->framebuffer, colour, window->surface.width*(window->surface.height));
+   memset16(window->surface.buffer, colour, window->surface.width*(window->surface.height));
 }
 
 void window_drawchar(char c, uint16_t colour, int windowIndex) {
@@ -329,7 +313,7 @@ void window_writeuint(uint32_t num, uint16_t colour, int windowIndex) {
 
 // scroll window content by 1 row of text
 void window_scroll(gui_window_t *window) {
-   uint16_t *terminal_buffer = window->framebuffer;
+   uint16_t *terminal_buffer = window->surface.buffer;
 
    int scrollY = getFont()->height+getFont()->padding_y;
    int copy_height = window->height - TITLEBAR_HEIGHT - scrollY;
@@ -400,22 +384,6 @@ windowobj_t *window_create_text(gui_window_t *window, int x, int y, char *text) 
    windowobj_draw(textobj);
 
    return textobj;
-}
-
-windowobj_t *window_create_menu(gui_window_t *window, int x, int y, windowobj_menu_t *menuitems, int menuitem_count) {
-   windowobj_t *menu = kmalloc(sizeof(windowobj_t));
-   windowobj_init(menu, &window->surface);
-   menu->type = WO_MENU;
-   menu->x = x;
-   menu->y = y;
-   menu->width = 100;
-   menu->height = 30;
-   menu->menuitems = menuitems;
-   menu->menuitem_count = menuitem_count;
-   window->window_objects[window->window_object_count++] = menu;
-   windowobj_draw(menu);
-
-   return menu;
 }
 
 // window scroll functions
@@ -661,10 +629,19 @@ void window_set_scrollable_height(registers_t *regs, gui_window_t *window, int h
             task_state_t *task_state = &gettasks()[task];
             int w = window->width - (window->scrollbar && window->scrollbar->visible ? 14 : 0);
             int h = window->height - TITLEBAR_HEIGHT;
-            uint32_t args[4] = { (uint32_t)window->framebuffer, w, h, get_cindex_from_window(task_state, window) };
-            map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, (uint32_t)window->framebuffer, window->framebuffer_size, 1, 1, 0);
-            window_clearbuffer(window, window->bgcolour);
-            task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
+            vm_region_t *region = window_buffer_region(task_state->process, (uint32_t)window->framebuffer);
+            if(!region) {
+               region = process_alloc_vm(task_state->process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
+               if(region)
+                  map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0);
+               else
+                  debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
+            }
+            if(region) {
+               uint32_t args[4] = { region->vaddr, w, h, get_cindex_from_window(task_state, window) };
+               window_clearbuffer(window, window->bgcolour);
+               task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
+            }
          }
       }
    }
