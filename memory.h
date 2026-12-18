@@ -37,7 +37,6 @@
 // 0x388000 - 0xF00000 (~12mb) unused
 
 #define HEAP_KERNEL 0x1000000 // unified physical heap for user & kernel - runs until end of usable mem
-// this is currently identity mapped and limited to addr 0x8000000
 
 // virtual memory layout
 
@@ -52,8 +51,11 @@
 
 // kernel vm lives at 0xC0000000+
 
-#define V_KERNEL_OFFSET 0 // used as offset for page tables
 #define V_KERNEL_START 0xC0000000
+
+// 0xC0000000 - 0xC8000000 is physical mem 0x0 - 0x8000000 (matching current 128mb phys mem limit)
+#define V_KERNEL_PHYS_END 0xC8000000
+
 #define VM_KERNEL_START 0xC8000000
 #define VM_KERNEL_END   0xD8000000
 
@@ -73,7 +75,6 @@ typedef struct e820_entry_t {
    uint32_t type;
 } __attribute__((packed)) e820_entry_t;
 
-void memory_reserve(uint32_t offset, int bytes); // reserve memory for kernel
 void kfree(void *mem);
 void memory_init(e820_entry_t *e820_table);
 void *kmalloc(int bytes);
@@ -86,5 +87,7 @@ uint32_t *memory_get_bitmap();
 uint8_t *memory_get_status();
 bool mem_reserve(int pages); // reserve pages for later allocation
 void mem_unreserve(int pages);
+void *kheap_physical(void *ptr);
+void *kheap_virtual(void *phys);
 
 #endif

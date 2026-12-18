@@ -133,7 +133,7 @@ typedef struct task_state_t {
    uint32_t task_uid;
    uint32_t stack_base; // phys address of stack allocation (mapped above the guard to v_stack_start+0x1000)
    uint32_t v_stack_start; // vaddr
-   uint32_t kernel_stack_top; // phys address (identity mapped)
+   uint32_t kernel_stack_top; // kernel vaddr
    uint32_t kernel_esp; // kernel stack pointer (0 if not parked in kernel)
    uint8_t *fpu_save; // lazily allocated 512 byte region for fxsave
    uint8_t *routine_return_fpu_save; // lazy allocated
@@ -185,11 +185,9 @@ void tasks_init();
 void switch_task(registers_t *regs, bool resume);
 bool switch_to_task(int index, registers_t *regs);
 void switch_from_user(registers_t *regs, int index);
-bool tasks_launch_binary(char *path);
 int tasks_launch_elf(char *path, int argc, char **args, bool focus, bool minimised);
 int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, msg_handle_t *handles, process_t *parent, uint32_t flags, bool focus, bool minimised);
 void task_abort_setup(int index);
-void unshare_heap_page(page_dir_entry_t *dir, uint32_t addr);
 uint32_t get_task_event_counter();
 
 void freeze_task(int index); // freeze task after crash, caller must switch to other task

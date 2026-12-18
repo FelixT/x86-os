@@ -14,7 +14,7 @@ bool dma_map(kobj_inst_t *inst, int index, kobj_mapping_t *mapping) {
 
 kobj_handle_t dma_create(int size, process_t *process, uint32_t *paddr) {
    if(size <= 0) return -1;
-   uint8_t *mem = page_alloc(size); // use kmalloc page allocator as it guarantees continous mem
+   uint8_t *mem = page_alloc(size); // page_alloc guarantees continuous mem
    dma_t *dma = kmalloc(sizeof(dma_t));
    kobj_inst_t *inst = dma ? create_kobj_inst(KOBJ_DMA, dma) : NULL;
    if(!mem || !dma || !inst) {
@@ -24,9 +24,9 @@ kobj_handle_t dma_create(int size, process_t *process, uint32_t *paddr) {
       if(dma) kfree(dma);
       return -1;
    }
-   memset(mem, 0, size); // don't leak stale heap contents
+   memset(kheap_virtual(mem), 0, size); // don't leak stale heap contents
    *paddr = (uint32_t)mem;
-   dma->paddr = (uint32_t)mem;
+   dma->paddr = *paddr;
    dma->size = size;
    
    kobj_handle_t h = process_acquire_kobj(process, inst, KOBJ_RIGHT_SAME);

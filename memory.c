@@ -9,19 +9,21 @@
 
 // page/'block' allocator
 
-int head = 0; // block num of first free entry
-int alloc_pages = 0; // includes reserved
+static int head = 0; // block num of first free entry
+static int alloc_pages = 0; // includes reserved
 
-int block_count;
-uint32_t *block_bitmap = (uint32_t*)HEAP_ALLOCATOR; // array length block_count/32
-uint8_t *mem_status = (uint8_t*)(HEAP_ALLOCATOR_STATUS); // array length block_count
+static int block_count;
+static uint32_t *block_bitmap = (uint32_t*)HEAP_ALLOCATOR; // array length block_count/32
+static uint8_t *mem_status = (uint8_t*)(HEAP_ALLOCATOR_STATUS); // array length block_count
 
-kcache_t mem16_cache; // 16 bytes
-kcache_t mem32_cache;
-kcache_t mem64_cache;
-kcache_t mem128_cache;
-kcache_t mem256_cache;
-kcache_t mem512_cache;
+static kcache_t mem16_cache; // 16 bytes
+static kcache_t mem32_cache;
+static kcache_t mem64_cache;
+static kcache_t mem128_cache;
+static kcache_t mem256_cache;
+static kcache_t mem512_cache;
+
+bool mem_high_half = false; // whether kmalloc/kheap_virtual should return kvmem pointers or physical pointers
 
 static void memory_unreserve(uint32_t offset, int bytes);
 
@@ -111,13 +113,6 @@ static bool set_blocks(int blockStart, int noBlocks, bool value, mem_type_t type
    return true;
 }
 
-void memory_reserve(uint32_t offset, int bytes) {
-   int noBlocks = (bytes+(PAGE_SIZE-1))/PAGE_SIZE;  // rounding up
-   int blockStart = ((int)offset-(int)HEAP_KERNEL)/PAGE_SIZE;
-
-   set_blocks(blockStart, noBlocks, true, MEM_RESERVE);
-}
-
 static void memory_unreserve(uint32_t offset, int bytes) {
    int noBlocks = (bytes+(PAGE_SIZE-1))/PAGE_SIZE;  // rounding up
    int blockStart = ((int)offset-(int)HEAP_KERNEL)/PAGE_SIZE;
@@ -129,9 +124,13 @@ extern void debug_printf(char *format, ...);
 
 void kfree(void *mem) {
    if(!mem) return;
+   uint32_t addr = (uint32_t)kheap_physical(mem);
 
-   int blockStart = ((int)mem-(int)HEAP_KERNEL)/PAGE_SIZE;
-   if(!valid_block(blockStart)) return;
+   int blockStart = ((int)addr-(int)HEAP_KERNEL)/PAGE_SIZE;
+   if(!valid_block(blockStart)) {
+      debug_printf("Invalid free at 0x%h\n", mem);
+      return;
+   }
    int noBlocks = 0;
 
    switch(mem_status[blockStart]) {
@@ -194,7 +193,7 @@ void *kmalloc_type(int bytes, mem_type_t type) {
       if(blockLength == noBlocks) {
          set_blocks(blockStart, noBlocks, true, type);
          if(blockStart == head) head = next_free(blockStart + noBlocks);
-         return (void*)(HEAP_KERNEL + blockStart*PAGE_SIZE);
+         return kheap_virtual((void*)(HEAP_KERNEL + blockStart*PAGE_SIZE));
       }
    }
    return NULL;
@@ -222,9 +221,21 @@ void *kmalloc(int bytes) {
    return kmalloc_type(bytes, MEM_HEAP);
 }
 
-// guaranteed to be aligned
+void *kheap_physical(void *ptr) {
+   if(!ptr) return NULL;
+   if((uint32_t)ptr < V_KERNEL_START) return ptr;
+   return (void*)(ptr - V_KERNEL_START);
+}
+
+void *kheap_virtual(void *phys) {
+   if(!phys) return NULL;
+   if(!mem_high_half) return phys;
+   return (void*)(phys + V_KERNEL_START);
+}
+
+// returns phys address, guaranteed to be aligned and continuous
 void *page_alloc(int bytes) {
-   return kmalloc_type(bytes, MEM_HEAP);
+   return kheap_physical(kmalloc_type(bytes, MEM_HEAP));
 }
 
 uint32_t *memory_get_bitmap() {

@@ -78,7 +78,6 @@ typedef struct wm_thread_t {
 
 typedef struct wm_launch_event_t {
    char path[256];
-   bool elf; // false for binary
    char **args;
    int argc;
    bool focus;
@@ -174,31 +173,25 @@ void wm_launch_thread_main() {
          kernel_yield();
          continue;
       }
-      if(!launch.elf) {
-         // binary
-         tasks_launch_binary(launch.path);
+      int new_task = tasks_launch_elf(launch.path, launch.argc, launch.args, launch.focus, launch.minimised);
+      free_launch_args(launch.args, launch.argc); // copied onto the new task's stack
+      if(new_task < 0) {
+         debug_printf("wm_launch %s failed\n", launch.path);
       } else {
-         // elf
-         int new_task = tasks_launch_elf(launch.path, launch.argc, launch.args, launch.focus, launch.minimised);
-         free_launch_args(launch.args, launch.argc); // copied onto the new task's stack
-         if(new_task < 0) {
-            debug_printf("wm_launch %s failed\n", launch.path);
-         } else {
-            gettasks()[new_task].enabled = true;
-         }
+         gettasks()[new_task].enabled = true;
       }
 
       kernel_yield_if_blocking();
    }
 }
 
-void wm_queue_launch(char *path, bool elf, char **args, int argc, bool focus, bool minimised) {
+void wm_queue_launch(char *path, char **args, int argc, bool focus, bool minimised) {
    if(kqueue_full(&wm_launch_queue)) {
       debug_printf("WM: launch %s failed, queue is full\n", path);
       free_launch_args(args, argc);
       return;
    }
-   wm_launch_event_t launch = {.elf = elf, .args = args, .argc = argc, .focus = focus, .minimised = minimised};
+   wm_launch_event_t launch = {.args = args, .argc = argc, .focus = focus, .minimised = minimised};
    strcpy(launch.path, path);
    kqueue_push(&wm_launch_queue, &launch);
    if(wm_launch_thread.task)
@@ -593,15 +586,17 @@ bool window_init(gui_window_t *window) {
    }
    window->cmd_history_pos = -1;
 
-   window->framebuffer_size = window->width*(window->height-TITLEBAR_HEIGHT)*2;
-   window->framebuffer = page_alloc(window->framebuffer_size);
-   if(window->framebuffer == NULL) return false;
+   uint32_t size = window->width*(window->height-TITLEBAR_HEIGHT)*2;
+
+   window->framebuffer_size = size;
+   window->framebuffer = (uint16_t*)page_alloc(size);
+   if(!window->framebuffer) return false;
    
    surface_t surface;
    surface.width = window->width;
    surface.height = window->height - TITLEBAR_HEIGHT;
    surface.pitch = window->width;
-   surface.buffer = (uint16_t*)window->framebuffer;
+   surface.buffer = (uint16_t*)kheap_virtual(window->framebuffer);
    window->surface = surface;
 
    window_clearbuffer(window, wm_settings.default_window_bgcolour);
@@ -940,7 +935,7 @@ void windowmgr_about() {
    default_menu->menuselected = -1;
    default_menu->menuhovered = -1;
 
-   wm_queue_launch("/sys/about.elf", true, NULL, 0, false, true);
+   wm_queue_launch("/sys/about.elf", NULL, 0, false, true);
 }
 
 void windowmgr_getproperties() {
@@ -951,7 +946,7 @@ void windowmgr_getproperties() {
    gui_window_t *selected = getSelectedWindow();
    if(!selected) {
       // get system settings
-      wm_queue_launch("/sys/settings.elf", true, NULL, 0, true, false);
+      wm_queue_launch("/sys/settings.elf", NULL, 0, true, false);
       return;
    }
    int new = windowmgr_add();
@@ -1048,7 +1043,7 @@ void windowmgr_taskmanager() {
    default_menu->menuselected = -1;
    default_menu->menuhovered = -1;
 
-   wm_queue_launch("/sys/taskmgr.elf", true, NULL, 0, true, false);
+   wm_queue_launch("/sys/taskmgr.elf", NULL, 0, true, false);
 }
 
 void windowmgr_init() {
@@ -1300,19 +1295,19 @@ void menubar_menu_add_item(wm_menubar_menu_t *menu, void *func, char *text) {
 static void windowmgr_launch_apps();
 
 static void windowmgr_launch_settings() {
-   wm_queue_launch("/sys/settings.elf", true, NULL, 0, true, false);
+   wm_queue_launch("/sys/settings.elf", NULL, 0, true, false);
 }
 
 static void windowmgr_launch_filemgr() {
-   wm_queue_launch("/sys/files.elf", true, NULL, 0, true, false);
+   wm_queue_launch("/sys/files.elf", NULL, 0, true, false);
 }
 
 static void windowmgr_launch_usrterm() {
-   wm_queue_launch("/sys/term.elf", true, NULL, 0, true, false);
+   wm_queue_launch("/sys/term.elf", NULL, 0, true, false);
 }
 
 static void windowmgr_launch_desktop() {
-   wm_queue_launch("/sys/desktop.elf", true, NULL, 0, true, false);
+   wm_queue_launch("/sys/desktop.elf", NULL, 0, true, false);
 }
 
 static void windowmgr_quitselected() {
@@ -1737,12 +1732,12 @@ bool wm_check_shortcut(int scan_code) {
    }
    // alt+esc
    if(scan_code == 0x01) {
-      wm_queue_launch("/sys/taskmgr.elf", true, NULL, 0, true, false);
+      wm_queue_launch("/sys/taskmgr.elf", NULL, 0, true, false);
       return true;
    }
    // alt+t
    if(scan_to_char(scan_code, false) == 't') {
-      wm_queue_launch("/sys/term.elf", true, NULL, 0, true, false);
+      wm_queue_launch("/sys/term.elf", NULL, 0, true, false);
       return true;
    }
    return false;
@@ -1956,7 +1951,7 @@ static void windowmgr_launch_apps() {
          return;
       }
    }
-   wm_queue_launch("/sys/apps.elf", true, NULL, 0, false, true);
+   wm_queue_launch("/sys/apps.elf", NULL, 0, false, true);
 }
 
 bool windowmgr_click(int x, int y) {
@@ -2262,7 +2257,7 @@ void desktop_click(int x, int y) {
 
    // filemgr
    if(x >= 10 && y >= icony && x <= 60 && y <= icony + iconheight) {
-      wm_queue_launch("/sys/files.elf", true, NULL, 0, true, false);
+      wm_queue_launch("/sys/files.elf", NULL, 0, true, false);
    }
 
    icony += 6+14 + iconheight + getFont()->height;
@@ -2270,7 +2265,7 @@ void desktop_click(int x, int y) {
 
    // usr terminal
    if(x >= 10 && y >= icony && x <= 60 && y <= icony + iconheight) {
-      wm_queue_launch("/sys/term.elf", true, NULL, 0, true, false);
+      wm_queue_launch("/sys/term.elf", NULL, 0, true, false);
    }
 
    icony += 6+14 + iconheight + getFont()->height;
@@ -2384,24 +2379,23 @@ bool window_resize(registers_t *regs, gui_window_t *window, int width, int heigh
    int old_width = window->surface.width;
    int old_height = window->surface.height;
 
-   uint32_t new_framebuffer_size = width*(height-TITLEBAR_HEIGHT)*2;
-   uint16_t *new_framebuffer = page_alloc(new_framebuffer_size);
-   if(!new_framebuffer)
-      return false;
+   uint32_t size = width*(height-TITLEBAR_HEIGHT)*2;
+   
+   uint16_t *framebuffer = (uint16_t*)page_alloc(size);
+   if(!framebuffer) return false;
+   window->framebuffer = framebuffer;
+   window->framebuffer_size = size;
+   window->width = width;
+   window->height = height;
+   window->surface.buffer = (uint16_t*)kheap_virtual(framebuffer);
+   window->surface.width = width;
+   window->surface.height = height - TITLEBAR_HEIGHT;
+   window->surface.pitch = width;
 
    if(window->x + width > maxwidth)
       window->x = maxwidth - width + 2;
    if(window->y + height > screenbottom)
       window->y = screenbottom - height;
-   
-   window->framebuffer_size = new_framebuffer_size;
-   window->framebuffer = new_framebuffer;
-   window->width = width;
-   window->height = height;
-   window->surface.buffer = (uint16_t*)window->framebuffer;
-   window->surface.width = width;
-   window->surface.height = height - TITLEBAR_HEIGHT;
-   window->surface.pitch = width;
 
    int scrollbarwidth = (window->scrollbar && window->scrollbar->visible) ? window->scrollbar->width : 0;
 

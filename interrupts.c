@@ -550,6 +550,8 @@ __attribute__((noreturn)) void kernel_panic(void) {
 void err_exception_handler(int int_no, registers_t *regs) {
    if(get_current_task() < 0) { // early in boot
       debug_printf("Exception %i with task %i\n", int_no, get_current_task());
+      if(int_no == 14)
+         debug_printf("Page fault at address 0x%h\n", read_cr2());
       kernel_panic();
       return;
    }

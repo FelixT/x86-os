@@ -16,6 +16,7 @@ typedef enum {
    VM_PROG,
    VM_FRAMEBUFFER, // wm owned buffer shared between kernel and user
    VM_WINDOW, // window framebuffer mapped to user (todo: kobj)
+   VM_CHECKCMD,
    VM_RESERVED // reserved for kernel
 } vm_region_type_t;
 

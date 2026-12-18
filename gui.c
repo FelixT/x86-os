@@ -164,10 +164,6 @@ void gui_launch() {
    draw_buffer = (uint16_t*)kmalloc(sizeof(uint16_t) * surface.width * surface.height);
    font_letter = (int*)kmalloc(PAGE_SIZE);
 
-   // reserve framebuffer memory so malloc can't assign it
-   memory_reserve((uint32_t)surface.buffer, gui_get_framebuffer_size());
-
-   //gui_clear(gui_bg);
    font_init();
 
    windowmgr_init();

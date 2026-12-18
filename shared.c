@@ -21,12 +21,12 @@ kobj_handle_t shared_create(process_t *process, uint32_t size) {
       return -1;
 
    block->size = size;
-   block->paddr = (uint32_t)kmalloc(size);
+   block->paddr = (uint32_t)page_alloc(size);
    if(!block->paddr) {
       kfree(block);
       return -1;
    }
-   memset((void*)block->paddr, 0, size); // zero memory
+   memset(kheap_virtual((void*)block->paddr), 0, size); // zero memory
 
    // create kobj
    kobj_inst_t *inst = create_kobj_inst(KOBJ_SHARED, block);

@@ -131,7 +131,7 @@ static int elf_load(uint8_t *prog, uint32_t size) {
                task_abort_setup(task_index);
                return -1;
             }
-            memset(p_mem, 0, PAGE_SIZE);
+            memset(kheap_virtual(p_mem), 0, PAGE_SIZE);
             if(!map(dir, (uint32_t)p_mem, v_addr, 1, (v_flags & VM_FLAG_WRITE)>0, 0)) {
                debug_printf("elf_load: failed to map page 0x%h\n", v_addr);
                kfree(p_mem);
@@ -148,7 +148,7 @@ static int elf_load(uint8_t *prog, uint32_t size) {
          uint32_t lo = max(v_addr, ph->p_vaddr);
          uint32_t hi = min(v_addr + PAGE_SIZE, ph->p_vaddr + ph->p_filesz);
          if(hi > lo)
-            memcpy_fast((uint8_t*)p_mem + (lo - v_addr), prog + ph->p_offset + (lo - ph->p_vaddr), hi - lo);
+            memcpy_fast((uint8_t*)kheap_virtual(p_mem) + (lo - v_addr), prog + ph->p_offset + (lo - ph->p_vaddr), hi - lo);
       }
    }
 

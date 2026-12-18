@@ -26,7 +26,7 @@ bool unmap(page_dir_entry_t *dir, uint32_t vaddr) {
    bool updated = false;
 
    if(dir[dir_index].present && dir[dir_index].address) {
-      page_table_entry_t *page_table = (page_table_entry_t*) ((dir[dir_index].address << 12) + V_KERNEL_OFFSET);
+      page_table_entry_t *page_table = (page_table_entry_t*)(kheap_virtual((void*)(dir[dir_index].address << 12)));
 
       if(page_table[table_index].present) {
          page_table[table_index].present = 0;
@@ -63,22 +63,22 @@ bool map(page_dir_entry_t *dir, uint32_t addr, uint32_t vaddr, int user, int rw,
    uint32_t table_index = index%1024;
 
    if(!dir[dir_index].present || !dir[dir_index].address) {
-      page_table_entry_t *page_table = kmalloc(sizeof(page_table_entry_t) * 1024); // dir
+      page_table_entry_t *page_table = page_alloc(sizeof(page_table_entry_t) * 1024); // dir
       if(!page_table) {
          debug_printf("map: out of physical memory creating page table vaddr 0x%h\n", vaddr);
          return false;
       }
 
       // default everything to 0
-      memset(page_table, 0, 1024*(int)sizeof(page_table_entry_t)); // set to 2 for rw = 1, else 0
+      memset(kheap_virtual(page_table), 0, 1024*(int)sizeof(page_table_entry_t)); // set to 2 for rw = 1, else 0
 
-      dir[dir_index].address = ((uint32_t)page_table - V_KERNEL_OFFSET) >> 12;
+      dir[dir_index].address = ((uint32_t)page_table) >> 12; // physical addr
       dir[dir_index].present = 1;
       dir[dir_index].rw = 1;
       dir[dir_index].user = 1;
    }
 
-   page_table_entry_t *page_table = (page_table_entry_t*) ((dir[dir_index].address << 12) + V_KERNEL_OFFSET);
+   page_table_entry_t *page_table = (page_table_entry_t*)kheap_virtual((void*)(dir[dir_index].address << 12));
 
    bool was_present = page_table[table_index].present == 1;
    page_table[table_index].present = 1;
@@ -94,23 +94,22 @@ bool map(page_dir_entry_t *dir, uint32_t addr, uint32_t vaddr, int user, int rw,
    return true;
 }
 
-int map_size(page_dir_entry_t *dir, uint32_t phys_addr, uint32_t virt_addr, uint32_t size, int user, int rw, int no_cache) {
+// return false if any mapping fails
+bool map_size(page_dir_entry_t *dir, uint32_t phys_addr, uint32_t virt_addr, uint32_t size, int user, int rw, int no_cache) {
    uint32_t phys_start = page_align_down(phys_addr);
    uint32_t virt_start = page_align_down(virt_addr);
 
    uint32_t phys_end = page_align_up(phys_addr + size);
 
-   int mapped = 0;
    for(uint32_t paddr = phys_start, vaddr = virt_start; paddr < phys_end; paddr += PAGE_SIZE, vaddr += PAGE_SIZE) {
-      if(!map(dir, paddr, vaddr, user, rw, no_cache))
-         break;
-      mapped++;
+      if(!map(dir, paddr, vaddr, user, rw, no_cache)) {
+         unmap_size(dir, virt_start, vaddr - virt_start);
+         return false;
+      }
    }
 
-   return mapped;
+   return true;
 }
-
-extern uint32_t kernel_end;
 
 page_dir_entry_t *new_page(void *process) {
 
@@ -121,6 +120,8 @@ page_dir_entry_t *new_page(void *process) {
       debug_printf("new_page: out of physical memory for page directory\n");
       return NULL;
    }
+   dir = (page_dir_entry_t*)kheap_virtual(dir);
+
    // memset 0
    memset((uint8_t*)dir, 0, (1024-256)*(int)sizeof(page_dir_entry_t));
 
@@ -146,11 +147,6 @@ page_dir_entry_t *new_page(void *process) {
    if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_ALLOCATOR, KERNEL_PAGE_TABLES_END - HEAP_ALLOCATOR, 0, NULL) != NULL; // reserve
    page_set_global(dir, HEAP_ALLOCATOR, KERNEL_PAGE_TABLES_END - HEAP_ALLOCATOR, true);
 
-   // identity map heap for kernel
-   for(uint32_t i = HEAP_KERNEL/0x1000; i < (uint32_t)(HEAP_KERNEL+get_block_count()*PAGE_SIZE)/0x1000; i++)
-      ok &= map(dir, i*0x1000, i*0x1000, 0, 1, 0);
-   if(process) ok &= process_alloc_vm_at(process, VM_RESERVED, HEAP_KERNEL, get_block_count()*PAGE_SIZE, 0, NULL) != NULL; // reserve
-
    if(!ok) {
       debug_printf("new_page: incomplete mapping, discarding page dir\n");
       free_page_dir(dir);
@@ -175,7 +171,7 @@ bool page_set_memtype(page_dir_entry_t *dir, uint32_t vaddr, uint32_t size, uint
       if(!dir[dir_index].present || !dir[dir_index].address)
          return false;
 
-      page_table_entry_t *page_table = (page_table_entry_t *)((dir[dir_index].address << 12) + V_KERNEL_OFFSET);
+      page_table_entry_t *page_table = (page_table_entry_t *)kheap_virtual((void*)(dir[dir_index].address << 12));
       page_table[table_index].w_through = pat_index&0x1; // pwt
       page_table[table_index].no_cache = (pat_index>>1)&0x1;
       page_table[table_index].pat = (pat_index>>2)&0x1;
@@ -194,7 +190,7 @@ bool page_set_global(page_dir_entry_t *dir, uint32_t vaddr, uint32_t size, bool 
       if(!dir[dir_index].present || !dir[dir_index].address)
          return false;
 
-      page_table_entry_t *page_table = (page_table_entry_t *)((dir[dir_index].address << 12) + V_KERNEL_OFFSET);
+      page_table_entry_t *page_table = (page_table_entry_t *)kheap_virtual((void*)(dir[dir_index].address << 12));
       page_table[table_index].global = global;
    }
 
@@ -327,32 +323,36 @@ void page_init() {
    // set up kernel page and switch to it
    page_dir = new_page(NULL);
    
-   // init kernel vmem
-   vm_init();
-
    // double fault tss uses kernel page
    extern tss_t df_tss_start;
-   df_tss_start.cr3 = (uint32_t)((uint8_t*)page_dir - V_KERNEL_OFFSET);
+   df_tss_start.cr3 = (uint32_t)kheap_physical(page_dir);
 
-   // map (boot) kernel stack
-   for(uint32_t i = KSTACK_START/0x1000; i < TOS_KERNEL/0x1000; i++)
-      map(page_dir, i*0x1000, i*0x1000, 0, 1, 0);
+   // identity map (boot) kernel stack
+   map_size(page_dir, KSTACK_START, KSTACK_START, TOS_KERNEL - KSTACK_START, 0, 1, 0);
    page_set_global(page_dir, KSTACK_START, TOS_KERNEL - KSTACK_START, true);
-   // map double fault stack
-   for(uint32_t i = KSTACK_DF_START/0x1000; i < KSTACK_DF_TOS/0x1000; i++)
-      map(page_dir, i*0x1000, i*0x1000, 0, 1, 0);
+   // identity map double fault stack
+   map_size(page_dir, KSTACK_DF_START, KSTACK_DF_START, KSTACK_DF_TOS - KSTACK_DF_START, 0, 1, 0);
    page_set_global(page_dir, KSTACK_DF_START, KSTACK_DF_TOS - KSTACK_DF_START, true);
-   // map heap for kernel (user mapping required to not break prog1/2)
-   for(uint32_t i = HEAP_KERNEL/0x1000; i < (uint32_t)(HEAP_KERNEL+get_block_count()*PAGE_SIZE)/0x1000; i++)
-      map(page_dir, i*0x1000, i*0x1000, 1, 1, 0);
-
-   swap_pagedir(page_dir);
-
-   page_enable();
-   debug_printf("Paging enabled\n");
 
    // set up kernel memory (ends up in shared kernel page tables)
 
+   // higher half map
+   map_size(page_dir, 0, V_KERNEL_START, V_KERNEL_PHYS_END - V_KERNEL_START, 0, 1, 0);
+   page_set_global(page_dir, V_KERNEL_START, V_KERNEL_PHYS_END - V_KERNEL_START, true);
+
+   swap_pagedir(page_dir);
+   page_enable();
+
+   // heap is only reachable through the higher half from here. must be set before the
+   // first kmalloc, as slabs keep using whichever address they were created with
+   extern bool mem_high_half;
+   mem_high_half = true;
+   page_dir = kheap_virtual(page_dir);
+   swap_pagedir(page_dir); // current_page_dir needs the virtual addr too
+   debug_printf("Paging enabled\n");
+
+   // init kernel vmem
+   vm_init();
 
    // map framebuffer into kernel memory
    vm_region_t *fb_region = vm_kalloc(VM_FRAMEBUFFER, gui_get_framebuffer_size(), VM_FLAG_WRITE|VM_FLAG_NO_CACHE, NULL);
@@ -375,7 +375,7 @@ uint32_t page_getphysical(page_dir_entry_t *dir, uint32_t vaddr) {
    if(!dir[dir_index].present)
       return -1;
 
-   page_table_entry_t *page_table = (page_table_entry_t *)((dir[dir_index].address << 12) + V_KERNEL_OFFSET);
+   page_table_entry_t *page_table = (page_table_entry_t *)kheap_virtual((void*)(dir[dir_index].address << 12));
 
    if(!page_table[table_index].present)
       return -1;
@@ -390,7 +390,7 @@ int page_checkmapping(page_dir_entry_t *dir, uint32_t vaddr) {
    if(!dir[dir_index].present)
       return PAGE_NOTPRESENT;
 
-   page_table_entry_t *page_table = (page_table_entry_t *)((dir[dir_index].address << 12) + V_KERNEL_OFFSET);
+   page_table_entry_t *page_table = (page_table_entry_t *)kheap_virtual((void*)(dir[dir_index].address << 12));
 
    if(!page_table[table_index].present)
       return PAGE_NOTPRESENT;
@@ -407,7 +407,7 @@ page_dir_entry_t *page_get_kernel_pagedir() {
 
 void swap_pagedir(page_dir_entry_t *dir) {
    current_page_dir = dir;
-   load_page_dir((uint8_t*)&dir[0] - V_KERNEL_OFFSET);
+   load_page_dir((uint8_t*)kheap_physical(&dir[0]));
 }
 
 page_dir_entry_t *page_get_current() {
@@ -418,7 +418,7 @@ void free_page_dir(page_dir_entry_t *dir) {
    // free page tables
    for(int i = 0; i < 1024-256; i++) {
       if(dir[i].present && dir[i].address) {
-         void *mem = (void*)((dir[i].address << 12) + V_KERNEL_OFFSET);
+         void *mem = kheap_virtual((void*)(dir[i].address << 12));
          kfree(mem);
       }
    }

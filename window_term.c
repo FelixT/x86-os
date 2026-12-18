@@ -87,8 +87,6 @@ void window_term_keypress(uint16_t key, void *window) {
 }
 
 void window_term_return(void *window) {
-   void *windowBuffer = (void *)getWindow(0);
-
    gui_window_t *selected = (gui_window_t*)window;
 
    // write cmd to window framebuffer
@@ -115,26 +113,28 @@ void window_term_return(void *window) {
          int taskIndex = get_task_from_window(getSelectedWindowIndex());
          if(taskIndex < 0) return;
          task_state_t *task = &gettasks()[taskIndex];
-
+         vm_region_t *region = process_alloc_vm(task->process, VM_CHECKCMD, TEXT_BUFFER_LENGTH, 0, NULL);
+         if(!region) return;
          char *buffer = (char*)page_alloc(TEXT_BUFFER_LENGTH);
-         strcpy_fixed(buffer, selected->text_buffer, selected->text_index);
-         buffer[selected->text_index] = '\0';
-         uint32_t args[1] = { (uint32_t)buffer };
-         map(task->process->page_dir, (uint32_t)buffer, (uint32_t)buffer, 1, 1, 0); // todo: replace
-
+         if(!buffer) {
+            process_unmap_vm(task->process, region->vaddr);
+            return;
+         }
+         strcpy_fixed(kheap_virtual(buffer), selected->text_buffer, selected->text_index);
+         ((char*)kheap_virtual(buffer))[selected->text_index] = '\0';
+         uint32_t args[1] = { region->vaddr };
+         if(!map_size(task->process->page_dir, (uint32_t)buffer, region->vaddr, region->size, 1, 0, 0)) {
+            process_unmap_vm(task->process, region->vaddr);
+            kfree(buffer);
+            return;
+         }
          if(!wm_call_subroutine(task, E_CHECKCMD, (uint32_t)selected->checkcmd_func, args, 1)) {
-            unshare_heap_page(task->process->page_dir, (uint32_t)buffer);
+            process_unmap_vm(task->process, region->vaddr);
             kfree(buffer);
          }
       }
    } else {
       window_term_checkcmd(selected); // default term behaviour
-   }
-
-   // windowbuffer has changed (i.e. resized)
-   if(windowBuffer != (void *)getWindow(0)) {
-      selected = getWindow(0);
-      window = selected;
    }
 
    selected->text_index = 0;
@@ -228,7 +228,6 @@ void term_cmd_help() {
    window_term_printf("\n");
    window_term_printf("  Kernel mode terminal. Built in commands are:\n\n");
    window_term_printf("  CLEAR, MOUSE, TASKS, LAUNCH path\n");
-   window_term_printf("  PROG1, PROG2\n");
    window_term_printf("  TEST, MTRR, DESKTOP\n");
    window_term_printf("  MEM <page>, DMPMEM addr <bytes>\n");
    window_term_printf("  BG colour, BGIMG path\n");
@@ -317,14 +316,6 @@ void term_cmd_tasks() {
    }
 }
 
-void term_cmd_prog1() {
-   wm_queue_launch("/sys/prog1.bin", false, NULL, 0, true, false);
-}
-
-void term_cmd_prog2() {
-   wm_queue_launch("/sys/prog2.bin", false, NULL, 0, true, false);
-}
-
 void term_cmd_test() {
    uint32_t framebuffer = (uint32_t)gui_get_framebuffer();
    
@@ -342,7 +333,7 @@ void term_cmd_desktop() {
 }
 
 void term_cmd_launch(char *arg) {
-   wm_queue_launch(arg, true, NULL, 0, true, false);
+   wm_queue_launch(arg, NULL, 0, true, false);
 }
 
 void term_cmd_bg(char *arg) {
@@ -555,7 +546,7 @@ void term_cmd_regions(char *arg) {
       region = process->vm_space.regions;
    }
 
-   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "framebuffer", "window", "reserved"};
+   char *region_types[] = {"kobj", "heap", "sbrk", "stack", "prog", "framebuffer", "window", "checkcmd", "reserved"};
    while(region) {
       window_term_printf("0x%h-0x%h type %u (%s) flags 0x%h\n", region->vaddr, region->vaddr+region->size, region->type, region_types[region->type], region->flags);
       region = region->next;
@@ -602,10 +593,6 @@ void window_term_checkcmd(void *window) {
       term_cmd_mouse();
    else if(strequ(command, "TASKS"))
       term_cmd_tasks();
-   else if(strequ(command, "PROG1"))
-      term_cmd_prog1();
-   else if(strequ(command, "PROG2"))
-      term_cmd_prog2();
    else if(strequ(command, "TEST"))
       term_cmd_test();
    else if(strequ(command, "DESKTOP"))

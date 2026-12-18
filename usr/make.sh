@@ -5,10 +5,6 @@ export FLAGS="-ffreestanding -nostartfiles -nostdlib -mgeneral-regs-only -Wall -
 
 # userland programs
 
-# asm raw binaries
-nasm usr/prog1.asm -f bin -o o/prog1.bin
-nasm usr/prog2.asm -f bin -o o/prog2.bin
-
 # elf binaries
 
 # c libs
@@ -50,8 +46,6 @@ $GCC $FLAGS usr/msgr.c -o o/msgr.elf o/lib/string.o o/lib/stdio.o o/lib/stdlib.o
 $GCC $FLAGS usr/desktop.c -o o/desktop.elf $DIALOGS_LIB
 
 # copy programs to fs
-cp o/prog1.bin fs_root/sys/prog1.bin
-cp o/prog2.bin fs_root/sys/prog2.bin
 cp o/prog3.elf fs_root/sys/prog3.elf
 cp o/prog4.elf fs_root/sys/prog4.elf
 cp o/files.elf fs_root/sys/files.elf
@@ -77,4 +71,3 @@ cp o/desktop.elf fs_root/sys/desktop.elf
 
 # compile device drivers
 bash usr/device/make.sh
-

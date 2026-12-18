@@ -179,15 +179,10 @@ static inline registers_t *api_return_regs(registers_t *regs, task_state_t *task
 #define API_WRITESTR_MAX_LENGTH 0x2000
 
 void api_write_string(registers_t *regs) {
-   task_state_t *task = get_current_task_state();
    // write ebx
    // IN ebx str
    // IN ecx window/-1
-   char *out;
-   if(task->process->vmem_start == 0) // not elf
-      out = (char*)(task->process->prog_entry + regs->ebx);
-   else // elf
-      out = (char*)regs->ebx;
+   char *out = (char*)regs->ebx;
    
    int len = api_validate_str(out, API_WRITESTR_MAX_LENGTH);
    if(len == -1) return; // invalid buffer
@@ -592,8 +587,7 @@ void api_set_window_title(registers_t *regs) {
    // IN: ebx = title
    // IN: ecx = window child index
    int cindex = regs->ecx;
-   process_t *process = get_current_task_state()->process;
-   char *title = (char*)(regs->ebx + (process->vmem_start ? 0 : process->prog_entry)); // binary prog compatability
+   char *title = (char*)regs->ebx;
    if(api_validate_str(title, 20) < 0) return;
 
    gui_window_t *window = api_get_cwindow(cindex);

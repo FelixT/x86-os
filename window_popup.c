@@ -126,7 +126,7 @@ void window_popup_colourpicker_click(int x, int y) {
       gui_window_t *window = getSelectedWindow();
 
       // calculate colour
-      uint16_t colour = window->framebuffer[(y+30)*window->width + (x+5)];
+      uint16_t colour = window->surface.buffer[(y+30)*window->width + (x+5)];
       char hex[7];
       sprintf(hex, "%h", colour);
       windowobj_t *wo_col = window->window_objects[0];
@@ -135,7 +135,7 @@ void window_popup_colourpicker_click(int x, int y) {
       // draw colour square
       for(int x = 0; x < 50; x++) {
          for(int y = 0; y < 50; y++) {
-            window->framebuffer[(y + 30) * window->width + (x + 265)] = colour;
+            window->surface.buffer[(y + 30) * window->width + (x + 265)] = colour;
          }
       }
       gui_draw();
@@ -235,7 +235,7 @@ window_popup_colourpicker_t *window_popup_colourpicker(gui_window_t *window, gui
    // draw colour square
    for(int x = 0; x < 50; x++) {
       for(int y = 0; y < 50; y++) {
-         window->framebuffer[(y + 30) * window->width + (x + 265)] = colour;
+         window->surface.buffer[(y + 30) * window->width + (x + 265)] = colour;
       }
    }
    // draw the colour picker at (5, 50)
@@ -273,7 +273,7 @@ window_popup_colourpicker_t *window_popup_colourpicker(gui_window_t *window, gui
             colour = (red << 11) | (green << 5) | blue;
          }
          
-         window->framebuffer[(y+yoffset)*window->width + x+xoffset] = colour;
+         window->surface.buffer[(y+yoffset)*window->width + x+xoffset] = colour;
       }
    }
 
@@ -330,16 +330,16 @@ void endtask_debug(void *windowobj, int x, int y) {
    char addrbuffer[10];
    uinttohexstr(eip, addrbuffer);
    int argc = 3;
-   char **args = page_alloc(sizeof(char*)*(argc+1));  // args includes trailing null str
+   char **args = kmalloc(sizeof(char*)*(argc+1));  // args includes trailing null str
    char *debug_path = "/sys/debug.elf";
-   args[2] = page_alloc(strlen(addrbuffer)+1);
+   args[2] = kmalloc(strlen(addrbuffer)+1);
    strcpy(args[2], addrbuffer);
-   args[1] = page_alloc(strlen(exe_path)+1);
+   args[1] = kmalloc(strlen(exe_path)+1);
    strcpy(args[1], exe_path);
-   args[0] = page_alloc(strlen(debug_path)+1);
+   args[0] = kmalloc(strlen(debug_path)+1);
    args[argc] = NULL;
    strcpy(args[0], debug_path);
-   wm_queue_launch(debug_path, true, args, argc, true, false);
+   wm_queue_launch(debug_path, args, argc, true, false);
 }
 
 void show_endtask_dialog(int task_id, uint32_t process_uid, uint16_t int_no) {

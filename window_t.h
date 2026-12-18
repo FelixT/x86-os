@@ -36,8 +36,8 @@ typedef struct gui_window_t {
    bool hovering;
    uint16_t bgcolour; // default
    uint16_t txtcolour; // default
-   uint16_t *framebuffer; // width*(height-titlebar_height)
-   uint32_t framebuffer_size;
+   uint16_t *framebuffer; // physical addr
+   uint32_t framebuffer_size; // width*(height-titlebar_height)*sizeof(uint16_t)
    int scrollable_content_height; // excludes titlebar height
    int scrolledY;
    windowobj_t *scrollbar;

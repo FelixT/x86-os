@@ -25,7 +25,8 @@ uint32_t task_event_counter = 0; // incremented on start/end
 static vm_region_range_t vm_ranges[] = {
    [VM_KOBJ] = { .start = VM_START, .end = VM_END },
    [VM_HEAP] = { .start = V_HEAP_START, .end = V_HEAP_END },
-   [VM_WINDOW] = { .start = VM_START, .end = VM_END }
+   [VM_WINDOW] = { .start = VM_START, .end = VM_END },
+   [VM_CHECKCMD] = { .start = VM_START, .end = VM_END }
 };
 
 // can be swapped to after interrupt finishes
@@ -128,7 +129,7 @@ process_t *create_process(uint32_t entry, uint32_t size, bool privileged) {
 static bool create_task_stacks(task_state_t *task) {
    // lazy allocated stacks
    if(!task->stack_base) {
-      void *stack = kmalloc(TASK_STACK_SIZE - 0x1000); // don't need to allocate physical memory for page guard
+      void *stack = page_alloc(TASK_STACK_SIZE - 0x1000); // don't need to allocate physical memory for page guard
       if(!stack) {
          debug_printf("couldn't allocate stack for task %i\n", task->task_id);
          return false;
@@ -150,7 +151,7 @@ static bool create_task_stacks(task_state_t *task) {
 int create_task_entry(int index, uint32_t entry, uint32_t size, bool privileged, process_t *process) {
    if(!create_task_stacks(&tasks[index]))
       return -1;
-   memset((void*)tasks[index].stack_base, 0, TASK_STACK_SIZE - 0x1000); // clear stack
+   memset(kheap_virtual((void*)tasks[index].stack_base), 0, TASK_STACK_SIZE - 0x1000); // clear stack
 
    kqueue_init(&tasks[index].event_queue, &tasks[index].event_buf, EVENT_QUEUE_SIZE, sizeof(task_event_t));
 
@@ -235,12 +236,6 @@ static void task_unmap_stack(task_state_t *task) {
    for(uint32_t i = 1; i < TASK_STACK_SIZE/0x1000; i++)
       unmap(dir, task->v_stack_start + i*0x1000);
 
-   uint32_t guard = task->kernel_stack_top - KSTACK_SIZE;
-   if(dir == page_get_kernel_pagedir())
-      map(dir, guard, guard, 1, 1, 0);
-   else
-      map(dir, guard, guard, 0, 1, 0);
-
    process_unmap_vm(task->process, task->v_stack_start);
 }
 
@@ -289,8 +284,6 @@ void task_discard_entry(int index) {
    process_t *process = tasks[index].process;
    if(!process) return;
 
-   if(process->prog_size != 0 && process->page_dir == page_get_kernel_pagedir())
-      kfree((void*)process->prog_start);
    process_free_vm(process); // elf prog pages & regions
    if(process->page_dir != page_get_kernel_pagedir())
       free_page_dir(process->page_dir);
@@ -362,17 +355,12 @@ void task_reset_windows(int task) {
    }
 }
 
-// heap page returned back to kernel only access (set in new_page)
-void unshare_heap_page(page_dir_entry_t *dir, uint32_t addr) {
-   addr = page_align_down(addr);
-   map(dir, addr, addr, 0, 1, 0);
-}
-
-// hacky but less hacky than having task clean this up
 static void cleanup_checkcmd_args(process_t *process, char *buffer) {
-   if(process)
-      unshare_heap_page(process->page_dir, (uint32_t)buffer);
-   kfree(buffer);
+   if(!buffer) return;
+   uint32_t phys = page_getphysical(process->page_dir, (uint32_t)buffer);
+   process_unmap_vm(process, (uint32_t)buffer);
+   if(phys != (uint32_t)-1)
+      kfree((void*)phys);
 }
 
 static void free_event_queue(task_state_t *task) {
@@ -384,13 +372,9 @@ static void free_event_queue(task_state_t *task) {
    }
 }
 
-static void end_process(registers_t *regs, process_t *process, int status) {
+static void end_process(process_t *process, int status) {
    task_state_t *main_thread = process->threads[0];
    task_reset_windows(main_thread->task_id);
-
-   // free program memory
-   if(process->prog_size != 0 && process->page_dir == page_get_kernel_pagedir())
-      kfree((void*)process->prog_start);
 
    // free heap
    if(process->heap_end > process->heap_start) {
@@ -405,20 +389,12 @@ static void end_process(registers_t *regs, process_t *process, int status) {
    process_release_kobjs(process);
 
    // switch pagedir before freeing
-   if(process->page_dir == page_get_current()) {
-      if(regs)
-         switch_task(regs, false); // all process threads are ended
-      else
-         swap_pagedir(page_get_kernel_pagedir());
-   }
+   if(process->page_dir == page_get_current())
+      swap_pagedir(page_get_kernel_pagedir());
 
    process_free_vm(process);
 
-   // free page dir
-   if(process->page_dir != page_get_kernel_pagedir())
-      free_page_dir(process->page_dir);
-   else // binary task - page dir persists, so undo main thread stack mapping
-      task_unmap_stack(main_thread);
+   free_page_dir(process->page_dir);
 
    process_detach_obj(process, status);
 
@@ -497,7 +473,7 @@ static end_result_t end_task_helper(task_state_t *task, registers_t *regs, int s
       }
 
       if(!remaining_threads) {
-         end_process(regs, task->process, status);
+         end_process(task->process, status);
       } else {
          debug_printf("%i threads couldn't be ended\n", remaining_threads);
          task->process->no_threads--; // this (main) thread
@@ -549,42 +525,6 @@ void tasks_alloc() {
       tasks[i].kernel_stack_top = 0; // stacks are lazy allocated when index is first claimed in create_task_entry and persist end_task
       tasks[i].stack_base = 0;
    }
-}
-
-bool tasks_launch_binary(char *path) {
-   int index = get_free_task_index();
-   if(index == -1) {
-      debug_printf("No free tasks\n");
-      return false;
-   }
-   int fsize;
-   uint8_t *prog = fs_read_file_kernel(path, &fsize);
-   if(!prog) {
-      gui_writestr("Program not found\n", 0);
-      task_unreserve(index);
-      return false;
-   }
-   if(create_task_entry(index, (uint32_t)prog, fsize, false, NULL) == -1) {
-      debug_printf("tasks_launch_binary: create task entry failed\n");
-      kfree(prog);
-      task_unreserve(index);
-      return false;
-   }
-   // setup but don't launch
-   if(!setup_task_init(index)) {
-      debug_printf("tasks_launch_binary: setup failed\n");
-      task_discard_entry(index);
-      return false;
-   }
-   if(!setup_task_window(index, true, false)) {
-      debug_printf("tasks_launch_binary: create window failed\n");
-      task_discard_entry(index);
-      return false;
-   }
-   
-   tasks[index].enabled = true;
-   gui_redrawall();
-   return true;
 }
 
 // kernel process to launch elf process. doesn't enable
@@ -1414,7 +1354,7 @@ bool task_demand_map(process_t *process, uint32_t addr) {
       debug_printf("demand paging: system ran out of physical memory\n");
       return false;
    }
-   memset(page, 0, PAGE_SIZE); // zero mem
+   memset(kheap_virtual(page), 0, PAGE_SIZE); // zero mem
 
    if(!map(process->page_dir, (uint32_t)page, addr, 1, 1, 0)) {
       debug_printf("demand paging: couldn't map 0x%h\n", addr);
@@ -1685,12 +1625,11 @@ uint32_t process_map_kobj(process_t *process, kobj_ref_t *ref, int index) {
    vm_region_t *region = process_alloc_vm(process, VM_KOBJ, mapping.size, flags, inst);
    if(!region)
       return 0;
-   int mapped = map_size(process->page_dir, mapping.paddr - offset, region->vaddr, mapping.size, 1, rw, mapping.no_cache);
-   process->vm_space.no_allocated += mapped;
-   if(mapped != (int)mapping.size/PAGE_SIZE) {
+   if(!map_size(process->page_dir, mapping.paddr - offset, region->vaddr, mapping.size, 1, rw, mapping.no_cache)) {
       process_unmap_vm(process, region->vaddr);
       return 0;
    }
+   process->vm_space.no_allocated += mapping.size/PAGE_SIZE;
    return region->vaddr + offset;
 }
 
