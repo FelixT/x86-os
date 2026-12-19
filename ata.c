@@ -9,10 +9,11 @@
 #include "windowmgr.h"
 #include "tasks.h"
 
-int paused_task = -1;
+static int paused_task = -1;
 
 static uint32_t ata_base_lba = 0; // support partitions
 static uint32_t ata_partition_sectors = 0; // 0 = whole disk, otherwise the partition size in sectors
+static uint32_t ata_sector_count = 0;
 
 bool ata_readwrite(bool primaryBus, bool masterDrive, uint32_t lba, uint16_t *buf, uint16_t sectors, bool write);
 
@@ -94,17 +95,18 @@ static bool ata_check_gpt(void) {
    return false;
 }
 
-void ata_find_partition(void) {
+static bool ata_find_partition(void) {
    if(ata_check_gpt()) {
       debug_printf("GPT HDD detected\n");
    } else if(ata_check_mbr()) {
       debug_printf("MBR HDD detected\n");
    } else {
       debug_printf("HDD isn't formatted to GPT or MBR, or system partition not found\n");
-      while(true) {} // hang
+      return false;
    }
    
    debug_printf("ATA: base lba %u / partition sectors %u\n", ata_base_lba, ata_partition_sectors);
+   return true;
 }
 
 void ata_delay(uint16_t ioPort) {
@@ -120,18 +122,11 @@ static void ata_delay_long(uint16_t ioPort) {
       ata_delay(ioPort);
 }
 
-void ata_identify(bool primaryBus, bool masterDrive) {
+bool ata_identify(bool primaryBus, bool masterDrive) {
    // select drive
-   uint16_t ioPort;
-   if(primaryBus) {
-      ioPort = ATA_PORT_PRIMARY;
-      if(masterDrive) outb(ioPort + ATA_REG_DRIVE_SELECT, ATA_SELECT_MASTER);
-      else outb(ioPort + ATA_REG_DRIVE_SELECT, ATA_SELECT_SLAVE);
-   } else {
-      ioPort = ATA_PORT_SECONDARY;
-      if(masterDrive) outb(ioPort + ATA_REG_DRIVE_SELECT, ATA_SELECT_MASTER);
-      else outb(ioPort + ATA_REG_DRIVE_SELECT, ATA_SELECT_SLAVE);
-   }
+   uint16_t ioPort = primaryBus ? ATA_PORT_PRIMARY : ATA_PORT_SECONDARY;
+   outb(ioPort + ATA_REG_DRIVE_SELECT, masterDrive ? ATA_SELECT_MASTER : ATA_SELECT_SLAVE);
+
    // zero values before identify according to spec
    outb(ioPort + ATA_REG_SECTOR_COUNT, 0);
    outb(ioPort + ATA_REG_LBA0, 0);
@@ -153,23 +148,25 @@ void ata_identify(bool primaryBus, bool masterDrive) {
       // poll until ready & DRQ is set, or until error
       while(!((status = inb(ioPort + ATA_REG_STATUS)) & ATA_STATUS_BIT_DRQ) && !(status & ATA_STATUS_BIT_ERR));
       if(status & ATA_STATUS_BIT_ERR) {
-         gui_writestr("ATA DRIVE ERROR 1.", 0);
-         return;
+         uint8_t err = inb(ioPort + ATA_REG_ERROR);
+         debug_printf("ATA error %i\n", err);
+         return false;
       }
 
       uint16_t buf[256];
       // read 256 words
       insw(ioPort + ATA_REG_DATA, buf, 256);
 
-      uint32_t sectors = buf[60] + (buf[61]<<16); // hd size in 512 byte sectors
-      debug_printf("Sectors: %u\n", sectors);
+      ata_sector_count = buf[60] + (buf[61]<<16); // hd size in 512 byte sectors
+      debug_printf("Sectors: %u (%i KB)\n", ata_sector_count, (ata_sector_count*512)/1024);
 
    } else {
-      debug_printf("ATA DRIVE DOES NOT EXIST.\n", 0);
+      debug_printf("ATA drive does not exist\n", 0);
       // doesn't exist...
+      return false;
    }
 
-   ata_find_partition();
+   return ata_find_partition();
 }
 
 // recover from failed rw - ensure next command doesn't read stale words
@@ -217,11 +214,8 @@ bool ata_readwrite(bool primaryBus, bool masterDrive, uint32_t lba, uint16_t *bu
       return false;
    }
 
-   uint16_t ioPort;
+   uint16_t ioPort = primaryBus ? ATA_PORT_PRIMARY : ATA_PORT_SECONDARY;
    
-   if(primaryBus) ioPort = ATA_PORT_PRIMARY;
-   else ioPort = ATA_PORT_SECONDARY;
-
    uint8_t initByte = (masterDrive ? 0xE0:0xF0);
    initByte |= (lba >> 24) & 0x0F;
    outb(ioPort + ATA_REG_DRIVE_SELECT, initByte);
@@ -350,16 +344,6 @@ bool ata_read_exact_into(bool primaryBus, bool masterDrive, uint32_t addr, uint3
    return true;
 }
 
-uint8_t *ata_read_exact(bool primaryBus, bool masterDrive, uint32_t addr, uint32_t bytes) {
-   uint8_t *outBuf = kmalloc(bytes);
-   if(!outBuf) return NULL;
-   if(!ata_read_exact_into(primaryBus, masterDrive, addr, bytes, outBuf)) {
-      kfree(outBuf);
-      return NULL;
-   }
-   return outBuf;
-}
-
 bool ata_write_exact(bool primaryBus, bool masterDrive, uint32_t addr, uint8_t *buf, int size) {
    //debug_printf("Writing %u bytes to 0x%h\n", size, addr);
    if(size < 0) {
@@ -389,8 +373,7 @@ void ata_interrupt(registers_t *regs, int index) {
    (void)regs;
    (void)index;
    // read status
-   uint16_t ioPort;
-   ioPort = ATA_PORT_PRIMARY;
+   uint16_t ioPort = ATA_PORT_PRIMARY;
 
    inb(ioPort + ATA_REG_STATUS);
    if(paused_task != -1 && get_current_task() != paused_task)

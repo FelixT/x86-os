@@ -1,7 +1,7 @@
 // bootloader 1 loader
 // located in memory at 0x7e00 size 63.5k
 // init text mode terminal, interrupts, ata
-// loads kernel to 0x1000000 (KERNEL_START)
+// loads kernel to 0x100000 (KERNEL_START)
 // just go ahead and load the kernel to the 'higher half location'
 // which simplies enabling paging (can identity map)
 
@@ -35,6 +35,7 @@ void cboot_writestr(char *c) {
       // cli
       terminal_write(c);
    }
+   com_write(c);
 }
 
 void cboot_printf(char *format, ...) {
@@ -129,22 +130,15 @@ void cboot() {
    }
 
    cboot_printf("Loading into 0x%h", KERNEL_START);
-   ata_identify(true, true);
+   if(!ata_identify(true, true)) {
+      cboot_printf("FATAL: ATA identify failed");
+      while(true) {} // hang
+   }
 
-   uint8_t *bytes = ata_read_exact(true, true, 64000, size);
-   if(!bytes) {
+   if(!ata_read_exact_into(true, true, 64000, size, (uint8_t*)KERNEL_START)) {
       cboot_printf("FATAL: failed reading kernel from disk");
       while(true) {} // hang
    }
-   cboot_printf("Loaded at 0x%h", bytes);
-   cboot_printf("Allocated %i/%i", get_allocated_blocks(), get_block_count());
-
-   cboot_printf("Copying to 0x%h", KERNEL_START);
-   memcpy_fast((void*)KERNEL_START, bytes, size);
-
-   cboot_printf("Freeing");
-   kfree(bytes);
-
    cboot_printf("Jumping");
    
    // pass parameters to kernel (start_32/cmain)

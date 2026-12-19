@@ -49,9 +49,8 @@
 #define ATA_DRAIN_SPINS (ATA_MAX_SECTORS*256)
 #define ATA_RESET_DELAYS 20
 
-void ata_identify(bool primaryBus, bool masterDrive);
+bool ata_identify(bool primaryBus, bool masterDrive);
 void ata_recover(uint16_t ioPort);
-uint8_t *ata_read_exact(bool primaryBus, bool masterDrive, uint32_t addr, uint32_t bytes);
 bool ata_read_exact_into(bool primaryBus, bool masterDrive, uint32_t addr, uint32_t bytes, uint8_t *outBuf);
 bool ata_write_exact(bool primaryBus, bool masterDrive, uint32_t addr, uint8_t *buf, int size);
 void ata_interrupt(registers_t *regs, int index);

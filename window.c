@@ -2,7 +2,6 @@
 
 #include "window.h"
 #include "gui.h"
-#include "ata.h"
 #include "memory.h"
 #include "tasks.h"
 #include "fat.h"

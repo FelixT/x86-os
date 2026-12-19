@@ -12,6 +12,7 @@
 
 #define WO_COUNT 32
 #define VAR_NAME_LENGTH 16
+#define LINE_LENGTH 300
 
 typedef struct var_wo_t {
    wo_t *wo;
@@ -436,14 +437,16 @@ void cmd_settext(char *arg) {
 
 void cmd_open(char *arg) {
    char varname[VAR_NAME_LENGTH];
-   char path[40];
+   char path[LINE_LENGTH];
    if(!strsplit(varname, path, arg, ' ')) {
       debug_println("open: Invalid arguments");
+      return;
    }
 
    FILE *f = fopen(path, "r");
    if(!f) {
       printf("open: Couldn't open file '%s'\n", path);
+      return;
    }
 
    int size = fsize(fileno(f));
@@ -513,7 +516,7 @@ void parse_line(char *line) {
       line++; // skip leading spaces
 
    char command[10];
-   char arg[50];
+   char arg[LINE_LENGTH];
    strsplit((char*)command, (char*)arg, line, ' ');
    strtolower(command);
 
@@ -580,7 +583,7 @@ void line_callback(char *buffer) {
    end_subroutine();
 }
 
-void _start() {
+void _start(int argc, char **args) {
    memset(&state, 0, sizeof(interp_state_t));
 
    // interp window
@@ -593,7 +596,7 @@ void _start() {
    if(!dialog_init(dialog, create_window(340, 240)))
       exit(1);
    dialog_set_title(dialog, "f3BASIC output");
-   set_window_minimised(false, -1);
+   set_window_minimised(false, -1); // focus interp window
    
    state.wo_count = 0;
    state.in_func = false;
@@ -603,6 +606,16 @@ void _start() {
    state.buffer[0] = '\0';
 
    state.linebuf = (char*)sbrk(128);
+
+   if(argc > 1) {
+      printf("Launching %s\n", args[1]);
+      char arg[LINE_LENGTH];
+      sprintf(arg, "open file %s", args[1]);
+      parse_line(arg);
+      parse_line("run file");
+      printf("Finished executing %s\n", args[1]);
+      set_window_minimised(false, dialog->window); // focus output window
+   }
 
    while(true) {
       yield();

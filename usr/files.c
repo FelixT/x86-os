@@ -355,17 +355,9 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
       // handle supported extensions
       // bmp, elf, txt
       if(strequ(extension, "bmp")) {
-         char **args = (char**)malloc(2*sizeof(char*));
-         char elfpath[32] = "/sys/bmpview.elf";
-         args[0] = malloc(strlen(elfpath)+1);
-         strcpy(args[0], elfpath);
-         args[1] = malloc(strlen(fullpath)+1);
-         strcpy(args[1], fullpath);
-
+         char elfpath[] = "/sys/bmpview.elf";
+         char *args[] = { elfpath, fullpath };
          launch_task(elfpath, 2, args, false, false, NULL);
-         free(args[0]);
-         free(args[1]);
-         free(args);
       }
 
       if(strequ(extension, "elf")) {
@@ -373,17 +365,9 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
       }
 
       if(strequ(extension, "txt") || strequ(extension, "c") || strequ(extension, "lnk")) {
-         char **args = (char**)malloc(2*sizeof(char*));
-         char elfpath[32] = "/sys/text.elf";
-         args[0] = malloc(strlen(elfpath)+1);
-         strcpy(args[0], elfpath);
-         args[1] = malloc(strlen(fullpath)+1);
-         strcpy(args[1], fullpath);
-
+         char elfpath[] = "/sys/text.elf";
+         char *args[] = { elfpath, fullpath };
          launch_task(elfpath, 2, args, false, false, NULL);
-         free(args[0]);
-         free(args[1]);
-         free(args);
       }
 
       if(strequ(extension, "fon")) {
@@ -393,6 +377,11 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
          display_items();
       }
 
+      if(strequ(extension, "bsc")) {
+         char elfpath[] = "/sys/interp.elf";
+         char *args[] = { elfpath, fullpath };
+         launch_task(elfpath, 2, args, false, false, NULL);
+      }
    }
 
    return 1;

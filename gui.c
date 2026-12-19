@@ -5,6 +5,7 @@
 #include "events.h"
 #include "lib/string.h"
 #include "fpu.h"
+#include "bcache.h"
 
 extern int videomode;
 
@@ -123,8 +124,12 @@ void gui_init_thread() {
 void gui_init_complete() {
    asm volatile("cli"); // disable interrupts
    gui_writestr("Enabling ATA HD\n", COLOUR_ORANGE);
-   ata_identify(true, true);
+   if(!ata_identify(true, true)) {
+      gui_writestr("Failed to init ata\n", COLOUR_RED);
+      while(true) {} // hang
+   }
    gui_writestr("Enabling FAT\n", COLOUR_ORANGE);
+   bcache_init();
    if(!fat_setup()) {
       gui_writestr("Failed to init fat\n", COLOUR_RED);
       while(true) {} // hang

@@ -7,6 +7,7 @@
 #include "lib/string.h"
 #include "windowmgr.h"
 #include "events.h"
+#include "hd.h"
 
 // 8.3 directory structure
 
@@ -28,7 +29,7 @@ bool fat_get_info() {
    // get drive formatting info
    uint32_t infoSize = sizeof(fat_bpb_t) + sizeof(fat_ebr_t);
 
-   uint8_t *buf = ata_read_exact(true, true, baseAddr, infoSize);
+   uint8_t *buf = hd_reada(baseAddr, infoSize, 0);
    if(!buf) {
       debug_printf("fat_get_info: read failed\n");
       return false;
@@ -118,7 +119,7 @@ bool fat_setup() {
       return false;
    uint32_t newTableSize = fat_bpb->sectorsPerFat * fat_bpb->bytesPerSector;
    uint32_t fatTableAddr = baseAddr + fat_bpb->noReservedSectors * fat_bpb->bytesPerSector;
-   uint8_t *fat_table_buffer = ata_read_exact(true, true, fatTableAddr, newTableSize);
+   uint8_t *fat_table_buffer = hd_reada(fatTableAddr, newTableSize, 0);
    if(!fat_table_buffer)
       return false;
    bool *dirty_clusters_new = kmalloc(sizeof(bool) * newTableSize/sizeof(uint16_t));
@@ -127,7 +128,7 @@ bool fat_setup() {
       return false;
    }
    uint32_t rootDirAddr = rootSector*fat_bpb->bytesPerSector + baseAddr;
-   uint8_t *root_dir_buffer = ata_read_exact(true, true, rootDirAddr, sizeof(fat_dir_t) * fat_bpb->noRootEntries);
+   uint8_t *root_dir_buffer = hd_reada(rootDirAddr, sizeof(fat_dir_t) * fat_bpb->noRootEntries, 0);
    if(!root_dir_buffer) {
       kfree(fat_table_buffer);
       kfree(dirty_clusters_new);
@@ -173,7 +174,7 @@ static bool fat_table_flush_write(uint32_t firstSector, uint32_t count) {
    uint32_t size = count * ATA_SECTOR_SIZE;
    bool ok = true;
    for(int i = 0; i < fat_bpb->noTables; i++) {
-      if(!ata_write_exact(true, true, fat_table_addr(i) + byteOffset, &fat_table[byteOffset], size)) {
+      if(!hd_write(fat_table_addr(i) + byteOffset, size, &fat_table[byteOffset], 0)) {
          debug_printf("FAT error: failed writing sectors %u-%u to fat table %i\n", firstSector, firstSector + count - 1, i);
          ok = false;
       }
@@ -265,7 +266,7 @@ static uint8_t *fat_dir_acquire(uint16_t clusterNo, uint32_t *dirAddr, uint32_t 
    uint32_t sector = ((clusterNo - 2) * fat_bpb->sectorsPerCluster) + firstDataSector;
    *dirAddr = baseAddr + sector*fat_bpb->bytesPerSector;
    *bufSize = fat_bpb->sectorsPerCluster * fat_bpb->bytesPerSector;
-   return ata_read_exact(true, true, *dirAddr, *bufSize);
+   return hd_reada(*dirAddr, *bufSize, 0);
 }
 
 static void fat_dir_release(uint8_t *dirBuf) {
@@ -279,7 +280,7 @@ static bool fat_dir_write_entry(uint8_t *dirBuf, uint32_t dirAddr, int i, fat_di
    memcpy_fast(dirBuf + off, entry, sizeof(fat_dir_t));
    // entries are guaranteed to never span two sectors
    uint32_t sectorOff = off - off % ATA_SECTOR_SIZE;
-   if(ata_write_exact(true, true, dirAddr + sectorOff, dirBuf + sectorOff, ATA_SECTOR_SIZE))
+   if(hd_write(dirAddr + sectorOff, ATA_SECTOR_SIZE, dirBuf + sectorOff, 0))
       return true;
    memcpy_fast(dirBuf + off, &old, sizeof(fat_dir_t));
    return false;
@@ -339,7 +340,7 @@ bool fat_find_in_dir(uint16_t clusterNo, char *filename, char *extension, fat_di
 
    // read a whole cluster (directory) at once
    uint32_t dirSize = fat_bpb->sectorsPerCluster * fat_bpb->bytesPerSector;
-   uint8_t *dirBuf = ata_read_exact(true, true, dirAddr, dirSize);
+   uint8_t *dirBuf = hd_reada(dirAddr, dirSize, 0);
    if(!dirBuf) {
       debug_printf("fat_find_in_dir: failed reading cluster %u\n", clusterNo);
       return false;
@@ -487,7 +488,7 @@ int fat_extend_cluster_chain(uint16_t startCluster, uint32_t oldSize, uint32_t n
             memset(gapBuf, 0, bytesPerCluster);
       } else {
          // the bytes before the old eof are unchanged
-         gapBuf = ata_read_exact(true, true, gapAddr, bytesPerCluster);
+         gapBuf = hd_reada(gapAddr, bytesPerCluster, 0);
          if(gapBuf)
             memset(gapBuf + from, 0, to - from);
       }
@@ -495,7 +496,7 @@ int fat_extend_cluster_chain(uint16_t startCluster, uint32_t oldSize, uint32_t n
          debug_printf("Error preparing cluster %u to zero\n", lastCluster);
          return -1;
       }
-      bool ok = ata_write_exact(true, true, gapAddr, gapBuf, bytesPerCluster);
+      bool ok = hd_write(gapAddr, bytesPerCluster, gapBuf, 0);
       kfree(gapBuf);
       if(!ok) {
          debug_printf("Error zeroing cluster %u\n", lastCluster);
@@ -544,7 +545,7 @@ int fat_extend_cluster_chain(uint16_t startCluster, uint32_t oldSize, uint32_t n
       // zero new cluster data
       uint32_t clusterFirstSector = ((freeCluster - 2) * fat_bpb->sectorsPerCluster) + firstDataSector;
       uint32_t clusterAddr = baseAddr + clusterFirstSector * fat_bpb->bytesPerSector;
-      if(!ata_write_exact(true, true, clusterAddr, zeros, bytesPerCluster)) {
+      if(!hd_write(clusterAddr, bytesPerCluster, zeros, 0)) {
          debug_printf("Error zeroing new cluster %u\n", freeCluster);
          kfree(zeros);
          fat_unwind_chain(lastCluster, origTail);
@@ -800,7 +801,7 @@ int fat_write_file_at(char *path, uint8_t *buffer, uint32_t offset, uint32_t siz
          consumed = bytesRemaining;
       if(write_offset > 0 || bytesRemaining < clusterSize) {
          // partial cluster
-         if(!ata_read_exact_into(true, true, sectorAddr, clusterSize, clusterBuf)) {
+         if(!hd_read(sectorAddr, clusterSize, clusterBuf, 0)) {
             debug_printf("Error reading cluster %u\n", curCluster);
             kfree(clusterBuf);
             return -4;
@@ -812,7 +813,7 @@ int fat_write_file_at(char *path, uint8_t *buffer, uint32_t offset, uint32_t siz
          break; // partial write
       }
       write_offset = 0;
-      if(!ata_write_exact(true, true, sectorAddr, clusterBuf, clusterSize)) {
+      if(!hd_write(sectorAddr, clusterSize, clusterBuf, 0)) {
          debug_printf("Error writing cluster %u\n", curCluster);
          break; // report what did make it to disk
       }
@@ -937,7 +938,7 @@ bool fat_new_dir(char *path) {
    memcpy(clusterBuf, &dot_entry, sizeof(fat_dir_t));
    memcpy(clusterBuf + sizeof(fat_dir_t), &dotdot_entry, sizeof(fat_dir_t));
 
-   bool ok = ata_write_exact(true, true, newDirAddr, clusterBuf, clusterSize);
+   bool ok = hd_write(newDirAddr, clusterSize, clusterBuf, 0);
    kfree(clusterBuf);
    if(!ok) {
       // zero write failed
@@ -1035,7 +1036,7 @@ int fat_read_file_user(uint16_t clusterNo, uint8_t *buffer, uint32_t offset, uin
       if(readBytes + clusterReadSize > size)
          clusterReadSize = size - readBytes;
       
-      if(!ata_read_exact_into(true, true, diskAddr, clusterReadSize, clusterBuf)) {
+      if(!hd_read(diskAddr, clusterReadSize, clusterBuf, 0)) {
          debug_printf("fat_read: error reading cluster %u\n", curCluster);
          break; // partial read
       }
@@ -1110,7 +1111,7 @@ uint8_t *fat_read_file(uint16_t clusterNo, uint32_t size) {
       // read all sectors of cluster
       uint32_t currentClusterSector = ((c - 2) * fat_bpb->sectorsPerCluster) + firstDataSector;
       uint32_t diskAddr = baseAddr + currentClusterSector * fat_bpb->bytesPerSector;
-      uint8_t *clusterBuf = ata_read_exact(true, true, diskAddr, fat_bpb->sectorsPerCluster * fat_bpb->bytesPerSector);
+      uint8_t *clusterBuf = hd_reada(diskAddr, fat_bpb->sectorsPerCluster * fat_bpb->bytesPerSector, 0);
       if(!clusterBuf) {
          debug_printf("fat_read_file: failed reading cluster %u\n", c);
          kfree(fileContents);
@@ -1361,7 +1362,7 @@ bool fat_delete_dir(char *path) {
    // check directory is empty (only . and .. entries allowed)
    uint32_t clusterSize = fat_bpb->sectorsPerCluster * fat_bpb->bytesPerSector;
    uint32_t dirFirstSector = ((dir.firstClusterNo - 2) * fat_bpb->sectorsPerCluster) + firstDataSector;
-   uint8_t *dirBuf = ata_read_exact(true, true, baseAddr + dirFirstSector * fat_bpb->bytesPerSector, clusterSize);
+   uint8_t *dirBuf = hd_reada(baseAddr + dirFirstSector * fat_bpb->bytesPerSector, clusterSize, 0);
    if(!dirBuf) {
       debug_printf("fat_delete_dir: failed reading '%s'\n", path);
       return false;

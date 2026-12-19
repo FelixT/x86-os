@@ -5,7 +5,6 @@
 #include "window.h"
 #include "api.h"
 #include "events.h"
-#include "ata.h"
 #include "windowmgr.h"
 #include "memory.h"
 #include "window_popup.h"

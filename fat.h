@@ -6,7 +6,6 @@
 
 #include "memory.h"
 #include "gui.h"
-#include "ata.h"
 #include "lib/string.h"
 
 // https://www.freebsd.org/cgi/man.cgi?query=newfs_msdos&apropos=0&sektion=0&manpath=FreeBSD+5.2-RELEASE&format=html
@@ -26,7 +25,6 @@ typedef struct {
    uint16_t noDriveHeads;
    uint32_t noHiddenSectors;
    uint32_t largeNoSectors; // used if value doesn't fit noSectors
-
 } __attribute__((packed)) fat_bpb_t;
 
 // extended boot record
