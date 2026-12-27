@@ -36,6 +36,7 @@ void cboot_writestr(char *c) {
       terminal_write(c);
    }
    com_write(c);
+   com_write("\n");
 }
 
 void cboot_printf(char *format, ...) {

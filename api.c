@@ -49,12 +49,10 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_GET_SETTING] = &api_get_setting,
    [API_SET_SETTING] = &api_set_setting,
    [API_REDRAW_REGION] = &api_redraw_region,
-   [API_NEW_FILE] = &api_new_file,
    [API_SET_WINDOW_TITLE] = &api_set_window_title,
    [API_SET_WORKING_DIR] = &api_set_working_dir,
    [API_GET_WORKING_DIR] = &api_get_working_dir,
    [API_READ] = &api_read,
-   [API_SEEK] = &api_seek,
    [API_DEBUG_WRITE_STR] = &api_debug_write_str,
    [API_MKDIR] = &api_mkdir,
    [API_SBRK] = &api_sbrk,
@@ -65,7 +63,6 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_SCROLL_TO] = &api_scroll_to,
    [API_GET_TIMER_TICK] = &api_get_timer_tick,
    [API_RENAME] = &api_rename,
-   [API_FSIZE] = &api_fsize,
    [API_SET_WINDOW_SIZE] = &api_set_window_size,
    [API_GET_FONT_INFO] = &api_get_font_info,
    [API_CREATE_WINDOW] = &api_create_window,
@@ -92,8 +89,6 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_DMA] = &api_dma,
    [API_CLOSE_HANDLE] = &api_close_handle,
    [API_ESCALATE] = &api_escalate,
-   [API_FPSIZE] = &api_fpsize,
-   [API_TRUNCATE] = &api_truncate,
    [API_CREATE_PORT] = &api_create_port,
    [API_PORT_CONNECT] = &api_port_connect,
    [API_OVERRIDE_MSG] = &api_override_msg,
@@ -527,8 +522,8 @@ void api_launch_task(registers_t *regs) {
 
    // read file handle
    int elf_size;
-   char elf_path[FS_MAX_FILENAME];
-   uint8_t *elf_content = fs_read_handle_kernel(parenttask->process, info->h, &elf_size, elf_path);
+   char elf_path[MAX_PATH];
+   uint8_t *elf_content = fs_read_handle_kernel(parenttask->process, info->h, &elf_size, NULL, elf_path);
    if(!elf_content) {
       debug_printf("api_launch_task: failed to read handle\n");
       free_launch_args(copied_args, info->argc);
@@ -726,20 +721,22 @@ static kobj_inst_t *api_get_file_inst(kobj_handle_t h, uint32_t any_of, kobj_han
 }
 
 void api_open(registers_t *regs) {
-   // IN: ebx - char* path
-   // IN: ecx - flags (see fs.h)
+   // IN: ebx - dir handle (path is relative to this)
+   // IN: ecx - rel path
+   // IN: edx - flags (see fs.h)
    // OUT: ebx - int fd
-   char *path = (char*)regs->ebx;
-   int flags = (int)regs->ecx;
-   if(api_validate_str(path, 256) < 0) {
+   handle_t dir = regs->ebx;
+   char *usr_path = (char*)regs->ecx;
+   int flags = (int)regs->edx;
+   if(api_validate_str(usr_path, MAX_PATH) < 0) {
       debug_printf("api_open: couldn't parse filename\n");
       regs->ebx = -1;
       return;
    }
+   char path[MAX_PATH];
+   strcpy(path, usr_path);
 
-   process_t *process = get_current_task_state()->process;
-
-   kobj_handle_t file = fs_open(process, path, flags);
+   kobj_handle_t file = fs_open(get_current_process(), dir, path, flags);
    if(file < 0) {
       if(flags & FS_FLAG_CREATE)
          debug_printf("api_open: could not create new file '%s'\n", path);
@@ -747,31 +744,6 @@ void api_open(registers_t *regs) {
       return;
    }
    regs->ebx = file;
-}
-
-void api_truncate(registers_t *regs) {
-   // IN: ebx - int fd
-   // IN: ecx - size
-   int handle = regs->ebx;
-   int size = regs->ecx;
-
-   regs->ebx = -1;
-
-   kobj_inst_t *inst = api_get_file_inst(handle, KOBJ_RIGHT_WRITE, NULL);
-   fs_file_t *file = inst ? inst->data : NULL;
-   if(!file || !file->active) {
-      debug_printf("api_truncate: fd inactive\n");
-      return;
-   }
-
-   if(file->type != FS_TYPE_FILE) {
-      debug_printf("api_truncate: invalid fd type\n");
-      return;
-   }
-
-   kobj_add_ref(inst); // truncate may yield
-   regs->ebx = fs_truncate(file, size);
-   kobj_release_ref(inst);
 }
 
 void api_read(registers_t *regs) {
@@ -905,112 +877,73 @@ void api_write(registers_t *regs) {
    kobj_release_ref(inst);
 }
 
-void api_fsize(registers_t *regs) {
-   // IN: ebx - int fd
-   // OUT: ebx - filesize
-   int handle = regs->ebx;
-   regs->ebx = -1;
-   kobj_inst_t *inst = api_get_file_inst(handle, KOBJ_RIGHT_READ|KOBJ_RIGHT_WRITE, NULL);
-   fs_file_t *file = inst ? inst->data : NULL;
-   if(!file || !file->active) {
-      debug_printf("api_fsize: fd inactive\n");
-      return;
-   }
-   regs->ebx = fs_filesize(file);
-}
-
-void api_fpsize(registers_t *regs) {
-   // IN: ebx - char *path
-   // OUT: ebx - filesize
-   char *path = (char*)regs->ebx;
-   if(api_validate_str(path, 256) < 0) {
-      regs->ebx = -1;
-      return;
-   }
-   regs->ebx = fs_filesize_path(path);
-}
-
 void api_mkdir(registers_t *regs) {
-   // IN: ebx - dir path
+   // IN: ebx - parent dir handle
+   // IN: ecx - dir path
    // OUT: ebx - bool success
-   char *path = (char*)regs->ebx;
-   if(api_validate_str(path, 256) < 0) {
+   handle_t dir = regs->ebx;
+   char *usr_path = (char*)regs->ecx;
+   if(api_validate_str(usr_path, MAX_PATH) < 0) {
       regs->ebx = 0;
       return;
    }
-   regs->ebx = fs_mkdir(path);
+   char path[MAX_PATH];
+   strcpy(path, usr_path);
+
+   regs->ebx = fs_mkdir(get_current_process(), dir, path);
 }
 
 void api_unlink(registers_t *regs) {
-   // IN: ebx - file path
+   // IN: ebx - dir handle
+   // IN: ecx - file path
    // OUT: ebx - bool success
-   char *path = (char*)regs->ebx;
-   if(api_validate_str(path, 256) < 0) {
+   handle_t dir = regs->ebx;
+   char *usr_path = (char*)regs->ecx;
+   if(api_validate_str(usr_path, MAX_PATH) < 0) {
       regs->ebx = 0;
       return;
    }
-   regs->ebx = fs_unlink(path);
+   char path[MAX_PATH];
+   strcpy(path, usr_path);
+
+   regs->ebx = fs_unlink(get_current_process(), dir, path);
 }
 
 void api_rmdir(registers_t *regs) {
-   // IN: ebx - dir path
+   // IN: ebx - parent dir handle
+   // IN: ecx - dir path
    // OUT: ebx - bool success
-   char *path = (char*)regs->ebx;
-   if(api_validate_str(path, 256) < 0) {
+   handle_t dir = regs->ebx;
+   char *usr_path = (char*)regs->ecx;
+   if(api_validate_str(usr_path, 256) < 0) {
       regs->ebx = 0;
       return;
    }
-   regs->ebx = fs_rmdir(path);
+   char path[MAX_PATH];
+   strcpy(path, usr_path);
+
+   regs->ebx = fs_rmdir(get_current_process(), dir, path);
 }
 
 void api_rename(registers_t *regs) {
-   // IN: ebx - old path
+   // IN: ebx - file handle
    // IN: ecx - new name
    // OUT: ebx - bool success
-   char *old_path = (char*)regs->ebx;
-   char *new_path = (char*)regs->ecx;
-   if(api_validate_str(old_path, 256) < 0
-   || api_validate_str(new_path, 256) < 0) {
-      regs->ebx = 0;
+   handle_t file_h = regs->ebx;
+   char *usr_new_name = (char*)regs->ecx;
+   regs->ebx = 0;
+   if(api_validate_str(usr_new_name, MAX_PATH) < 0)
       return;
-   }
-   regs->ebx = fs_rename(old_path, new_path);
-}
-
-void api_new_file(registers_t *regs) {
-   // IN: ebx - file path
-   // OUT: ebx - int fd / -1 on error
-   char *path = (char*)regs->ebx;
-   process_t *process = get_current_task_state()->process;
-   regs->ebx = -1;
-   if(api_validate_str(path, 256) < 0) {
-      debug_printf("api_new_file: invalid path\n");
-      return;
-   }
-   kobj_handle_t h = fs_new(process, path, 0);
-   if(h < 0) {
-      debug_printf("api_new_file: error\n");
-      return;
-   }
-   regs->ebx = h;
-}
-
-void api_seek(registers_t *regs) {
-   // IN: ebx - int fd
-   // IN: ecx - int offset
-   // IN: edx - int type
-   // OUT: pos
-   int handle = regs->ebx;
-   int offset = regs->ecx;
-   int type = regs->edx;
-   regs->ebx = -1;
-   kobj_inst_t *inst = api_get_file_inst(handle, KOBJ_RIGHT_READ|KOBJ_RIGHT_WRITE, NULL);
-   fs_file_t *file = inst ? inst->data : NULL;
-   if(!file || !file->active) {
-      debug_printf("api_seek: fd inactive\n");
-      return;
-   }
-   regs->ebx = fs_seek(file, offset, type);
+   char new_name[MAX_PATH];
+   strcpy(new_name, usr_new_name);
+   
+   kobj_ref_t *ref = fs_get_ref(get_current_process(), file_h, KOBJ_RIGHT_WRITE);
+   if(!ref) return;
+   kobj_inst_t *inst = ref->inst;
+   kobj_add_ref(inst);
+   fs_file_t *file = ref->inst->data;
+   regs->ebx = fs_rename(file, new_name);
+   kobj_release_ref(inst);
 }
 
 void api_create_scrollbar(registers_t *regs) {
@@ -1725,7 +1658,7 @@ void api_control_handle(registers_t *regs) {
    kobj_inst_t *inst = ref->inst;
    if(!inst->obj->control_func) return;
    uint32_t out = 0;
-   bool result = inst->obj->control_func(inst, process, op, arg, &out);
+   bool result = inst->obj->control_func(ref, process, op, arg, &out);
    regs->ebx = result;
    regs->ecx = out;
 }

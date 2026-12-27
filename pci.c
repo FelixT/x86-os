@@ -256,8 +256,9 @@ kobj_handle_t pci_connect(process_t *process, uint16_t vendor, uint16_t device_i
    return h;
 }
 
-bool pci_control(kobj_inst_t *inst, process_t *process, int operation, uint32_t arg, uint32_t *out) {
+bool pci_control(kobj_ref_t *ref, process_t *process, int operation, uint32_t arg, uint32_t *out) {
    (void)out;
+   kobj_inst_t *inst = ref->inst;
    pci_device_t *device = inst->data;
 
    switch(operation) {

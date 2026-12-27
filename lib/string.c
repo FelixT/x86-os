@@ -347,11 +347,12 @@ void sprintf(char *buffer, char *format, ...) {
    va_end(args);
 }
 
-void snprintf(char *buffer, size_t size, char *format, ...) {
+int snprintf(char *buffer, size_t size, char *format, ...) {
    va_list args;
    va_start(args, format);
-   vsnprintf(buffer, size, format, args);
+   int r = vsnprintf(buffer, size, format, args);
    va_end(args);
+   return r;
 }
 
 char *strchr(const char *str, int c) {

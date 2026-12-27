@@ -74,44 +74,43 @@ bool fat_get_info() {
    return true;
 }
 
-void fat_parse_dir_entry(fat_dir_t *fat_dir) {
-   if(fat_dir->firstClusterNo < 2) return;
-   if((fat_dir->attributes & 0x02) == 0x02) return; // hidden
-
-   char fileName[9], extension[4];
-   strcpy_fixed((char*)fileName, (char*)fat_dir->filename, 8);
-   strcpy_fixed((char*)extension, (char*)fat_dir->filename+8, 3);
-   strsplit((char*)fileName, NULL, (char*)fileName, ' '); // null terminate at first space
-   strsplit((char*)extension, NULL, (char*)extension, ' '); // null terminate at first space
-   gui_writestr(fileName, 0);
-   if(extension[0] != '\0')
-      gui_drawchar('.', 0);
-   gui_writestr(extension, 0);
-   gui_writestr(": ", 0);
-   if((fat_dir->attributes & 0x10) == 0x10) // directory
-      gui_writestr("DIR", 4);
-   else
-      gui_writenum(fat_dir->fileSize, 4);
-   
-   gui_printf(" <%i>\n", 0, fat_dir->firstClusterNo);
+// todo: fully validate
+static bool fat_format_filename(char *filename, char out[11]) {
+   if(strlen(filename) > 12) return false;
+   if(strchr(filename, '/') || strchr(filename, ' ')) return false;
+   if(strchr(filename, '.') != strrchr(filename, '.')) return false;
+   memset(out, ' ', 11);
+   char name[13], ext[13];
+   strsplit(name, ext, filename, '.');
+   if(strlen(name) > 8 || strlen(ext) > 3) return false;
+   if(strlen(name) == 0) return false;
+   strtoupper(name);
+   strtoupper(ext);
+   memcpy(out, name, strlen(name));
+   memcpy(out+8, ext, strlen(ext));
+   return true;
 }
 
-// return clusterNo from filename and extension in a specific directory
-bool fat_entry_matches_filename(fat_dir_t *fat_dir, char* name, char* extension) {   
-   char entryName[9], entryExtension[4];
-   strcpy_fixed((char*)entryName, (char*)fat_dir->filename, 8);
-   strcpy_fixed((char*)entryExtension, (char*)fat_dir->filename+8, 3);
-   strsplit((char*)entryName, NULL, (char*)entryName, ' '); // null terminate at first space
-   strsplit((char*)entryExtension, NULL, (char*)entryExtension, ' '); // null terminate at first space
-   strtoupper((char*)name); // fat ignores file case
-   strtoupper((char*)extension);
-   strtoupper((char*)entryName); // fat ignores file case
-   strtoupper((char*)entryExtension);
+void fat_to_fs_filename(fat_dir_t *item, char out[FS_MAX_FILENAME]) {
+   char fileName[9];
+   char extension[4];
+   strcpy_fixed((char*)fileName, (char*)item->filename, 8);
+   strcpy_fixed(extension, (char*)item->filename+8, 3);
+   strsplit(fileName, NULL, (char*)fileName, ' '); // null terminate at first space
+   strsplit(extension, NULL, (char*)extension, ' '); // null terminate at first space
+   strtolower(fileName);
+   strtolower(extension);
+   if(extension[0] != '\0')
+      snprintf(out, FS_MAX_FILENAME, "%s.%s", fileName, extension);
+   else
+      snprintf(out, FS_MAX_FILENAME, "%s", fileName);
+}
 
-   if(!strequ(entryName, name)) return false;
-   if(!strequ(entryExtension, extension)) return false;
-   
-   return true;
+static bool fat_entry_matches_filename(fat_dir_t *fat_dir, char *filename) {   
+   char fmt_filename[11];
+   if(!fat_format_filename(filename, fmt_filename))
+      return false;
+   return memcmp(fmt_filename, fat_dir->filename, 11) == 0;
 }
 
 bool fat_setup() {
@@ -155,7 +154,7 @@ uint32_t fat_table_addr(int table) {
    return fatTableAddr + table * fat_bpb->sectorsPerFat * fat_bpb->bytesPerSector;
 }
 
-bool fat_valid_cluster(uint16_t cluster) {
+static bool fat_valid_cluster(uint16_t cluster) {
    // EOF, bad cluster, out of bounds
    if(cluster >= 0xFFF8 || cluster == 0xFFF7 || cluster < 2 || cluster >= noClusters)
       return false;
@@ -220,7 +219,7 @@ bool fat_table_flush_cache_all() {
 }
 
 // number of unallocated clusters in the cached table
-uint32_t fat_free_clusters() {
+static uint32_t fat_free_clusters() {
    uint32_t count = 0;
    for(uint32_t i = 2; i < noClusters; i++)
       if(((uint16_t*)fat_table)[i] == 0) count++;
@@ -310,21 +309,20 @@ static void fat_set_dummy_root(fat_dir_t *dir) {
    dir->attributes = 0x10;
 }
 
-bool fat_find_in_root(char *filename, char *extension, fat_dir_t *dir) {
+static bool fat_find_in_root(char *filename, fat_dir_t *out_dir) {
    if(strequ(filename, "..")) {
-      fat_set_dummy_root(dir);
+      fat_set_dummy_root(out_dir);
       return true;
    }
    
    // get each file/dir in root
-
    for(int i = 0; i < fat_bpb->noRootEntries; i++) {
       fat_dir_t *fat_dir = (fat_dir_t*)(root_dir + i * sizeof(fat_dir_t));
       if(fat_dir->filename[0] == 0) break; // no more files/dirs in directory
       if(fat_dir->filename[0] == 0xE5) continue; // deleted entry
 
-      if(fat_entry_matches_filename(fat_dir, filename, extension)) {
-         *dir = *fat_dir;
+      if(fat_entry_matches_filename(fat_dir, filename)) {
+         *out_dir = *fat_dir;
          return true;
       }
    }
@@ -333,21 +331,20 @@ bool fat_find_in_root(char *filename, char *extension, fat_dir_t *dir) {
 }
 
 // and return info
-bool fat_find_in_dir(uint16_t clusterNo, char *filename, char *extension, fat_dir_t *dir) {
-   uint32_t dirFirstSector = ((clusterNo - 2) * fat_bpb->sectorsPerCluster) + firstDataSector;
-
-   uint32_t dirAddr = baseAddr + dirFirstSector * fat_bpb->bytesPerSector;
+bool fat_find_in_dir(uint16_t clusterNo, char *filename, fat_dir_t *out_dir) {
+   if(clusterNo == 0)
+      return fat_find_in_root(filename, out_dir);
 
    // read a whole cluster (directory) at once
-   uint32_t dirSize = fat_bpb->sectorsPerCluster * fat_bpb->bytesPerSector;
-   uint8_t *dirBuf = hd_reada(dirAddr, dirSize, 0);
+   uint32_t dirAddr, dirSize;
+   uint8_t *dirBuf = fat_dir_acquire(clusterNo, &dirAddr, &dirSize);
    if(!dirBuf) {
       debug_printf("fat_find_in_dir: failed reading cluster %u\n", clusterNo);
       return false;
    }
 
    if(strequ(filename, "..")) {
-      *dir = *(fat_dir_t*)(dirBuf + sizeof(fat_dir_t)); // entry 1
+      *out_dir = *(fat_dir_t*)(dirBuf + sizeof(fat_dir_t)); // entry 1
       kfree(dirBuf);
       return true;
    }
@@ -359,8 +356,8 @@ bool fat_find_in_dir(uint16_t clusterNo, char *filename, char *extension, fat_di
       if(fat_dir->filename[0] == 0xE5)
          continue; // deleted entry
 
-      if(fat_entry_matches_filename(fat_dir, filename, extension)) {
-         *dir = *fat_dir;
+      if(fat_entry_matches_filename(fat_dir, filename)) {
+         *out_dir = *fat_dir;
          kfree(dirBuf);
          return true;
       }
@@ -370,7 +367,7 @@ bool fat_find_in_dir(uint16_t clusterNo, char *filename, char *extension, fat_di
    return false;
 }
 
-bool fat_update_in_dir(uint16_t clusterNo, char *filename, char *extension, fat_dir_t *dir) {
+bool fat_update_in_dir(uint16_t clusterNo, char *filename, fat_dir_t *dir) {
    uint32_t bufSize;
    uint32_t dirAddr;
    uint8_t *dirBuf = fat_dir_acquire(clusterNo, &dirAddr, &bufSize);
@@ -387,7 +384,7 @@ bool fat_update_in_dir(uint16_t clusterNo, char *filename, char *extension, fat_
       if(fat_dir->filename[0] == 0xE5)
          continue; // deleted entry
 
-      if(fat_entry_matches_filename(fat_dir, filename, extension)) {
+      if(fat_entry_matches_filename(fat_dir, filename)) {
          bool ok = fat_dir_write_entry(dirBuf, dirAddr, i, dir);
          if(!ok)
             debug_printf("Error writing directory entry for '%s'\n", filename);
@@ -574,46 +571,22 @@ int fat_extend_cluster_chain(uint16_t startCluster, uint32_t oldSize, uint32_t n
    return allocated;
 }
 
-bool fat_new_file(char *path) {
-   // get directory cluster
-   char filenamefull[MAX_PATH], parentpath[MAX_PATH];
-   strsplit_last(parentpath, filenamefull, path, '/');
-   if(strequ(parentpath, ""))
-      strcpy(parentpath, "/");
-   int len = strlen(filenamefull);
-   if(len > 12) {
-      debug_printf("Filename '%s' too long\n", filenamefull);
-      return false;
-   }
-   char *dotp = strchr(filenamefull, '.');
-   int base = dotp ? dotp - filenamefull : len;
-   int ext  = dotp ? len - base - 1 : 0;
-   if(base == 0 || base > 8 || ext > 3) {
-      debug_printf("Invalid filename '%s'\n", filenamefull);
-      return false;
-   }
-   strtoupper(filenamefull);
-
-   fat_dir_t parent;
-   bool inroot = strequ(parentpath, "/");
-   if(!inroot && !fat_parse_path(parentpath, true, &parent)) {
-      debug_printf("Error: parent directory '%s' not found\n", parentpath);
+bool fat_new_file(int parentCluster, char *filename, fat_dir_t *out_dir) {
+   // find parent dir
+   uint32_t bufSize, dirAddr;
+   uint8_t *dirBuf = fat_dir_acquire(parentCluster, &dirAddr, &bufSize);
+   if(!dirBuf) {
+      debug_printf("fat_new_file: failed reading directory cluster '%u'\n", parentCluster);
       return false;
    }
 
    fat_dir_t filedir;
    memset(&filedir, 0, sizeof(fat_dir_t));
-
-   // extract filename from path
-   char filename[9], extension[4];
-   strsplit(filename, extension, filenamefull, '.'); // split at first dot
-   strtoupper(filename);
-   strtoupper(extension);
-   memset(filedir.filename, ' ', 11);
-   strcpy_fixed((char*)filedir.filename, filename, strlen(filename));
-   filedir.filename[strlen(filename)] = ' ';
-   strcpy_fixed((char*)filedir.filename+8, extension, strlen(extension));
-   filedir.filename[8+strlen(extension)] = ' ';
+   if(!fat_format_filename(filename, (char*)filedir.filename)) {
+      debug_printf("Invalid filename '%s'\n", filename);
+      fat_dir_release(dirBuf);
+      return false;
+   }
    filedir.attributes = 0x20; // file
    filedir.firstClusterNo = 0; // to be set later
    filedir.fileSize = 0;
@@ -624,20 +597,12 @@ bool fat_new_file(char *path) {
       freeCluster++;
    if(freeCluster >= noClusters) {
       debug_printf("Error: no free clusters\n");
+      fat_dir_release(dirBuf);
       return false;
    }
    filedir.firstClusterNo = freeCluster;
 
    // find free entry in directory
-
-   uint32_t bufSize;
-   uint32_t dirAddr;
-   uint8_t *dirBuf = fat_dir_acquire(inroot ? 0 : parent.firstClusterNo, &dirAddr, &bufSize);
-   if(!dirBuf) {
-      debug_printf("fat_new_file: failed reading directory '%s'\n", parentpath);
-      return false;
-   }
-
    int entries = bufSize / sizeof(fat_dir_t);
    int freeEntry = -1;
    for(int i = 0; i < entries; i++) {
@@ -656,7 +621,7 @@ bool fat_new_file(char *path) {
    bool found = freeEntry >= 0;
    if(found) {
       if(!fat_dir_write_entry(dirBuf, dirAddr, freeEntry, &filedir)) {
-         debug_printf("Error writing directory entry for '%s'\n", path);
+         debug_printf("fat_new_file: Error writing directory entry for '%s' in dir cluster %u\n", filename, parentCluster);
          found = false;
       } else {
          // claim the cluster and get it onto disk before reporting success
@@ -665,7 +630,7 @@ bool fat_new_file(char *path) {
             found = false;
       }
    } else {
-      debug_printf("Error: No free entries found in directory '%s'\n", parentpath);
+      debug_printf("fat_new_file: No free entries found in dir cluster %u\n", parentCluster);
    }
 
    if(!found && ((uint16_t*)fat_table)[freeCluster] != 0) {
@@ -676,24 +641,18 @@ bool fat_new_file(char *path) {
 
    fat_dir_release(dirBuf);
 
+   *out_dir = filedir;
+
    return found;
 }
 
-int fat_resize_file(char *path, uint32_t size) {
+int fat_resize_file(int parentCluster, char *filename, uint32_t size) {
    fat_dir_t dir;
-   if(!fat_parse_path(path, true, &dir)) {
-      debug_printf("Error: file not found for path '%s'\n", path);
+   if(!fat_find_in_dir(parentCluster, filename, &dir))
       return -1;
-   }
-
-   char parentpath[MAX_PATH];
-   strsplit_last(parentpath, NULL, path, '/');
-   bool inroot = strequ(parentpath, "/") || strequ(parentpath, "");
 
    uint32_t clusterNo = dir.firstClusterNo;
    uint32_t oldsize = dir.fileSize;
-
-   debug_printf("Changing file '%s' size from %u to %u\n", path, oldsize, size);
 
    if(size < oldsize) {
       int freed = fat_shrink_cluster_chain(clusterNo, oldsize, size);
@@ -712,23 +671,10 @@ int fat_resize_file(char *path, uint32_t size) {
       return 0;
    }
 
-   // update the file size in the directory entry
    dir.fileSize = size;
-   char name[9], extension[4];
-   strcpy_fixed((char*)name, (char*)dir.filename, 8);
-   strcpy_fixed((char*)extension, (char*)dir.filename+8, 3);
-   strsplit((char*)name, NULL, (char*)name, ' '); // null terminate at first space
-   strsplit((char*)extension, NULL, (char*)extension, ' '); // null terminate at first space
-   fat_dir_t parentDir;
-   int firstCluster = 0;
-   if(!inroot && !fat_parse_path(path, false, &parentDir)) {
-      debug_printf("Parent dir '%s' not found\n", parentpath);
-      return -3;
-   }
-   if(!inroot)
-      firstCluster = parentDir.firstClusterNo;
 
-   if(!fat_update_in_dir(firstCluster, name, extension, &dir)) {
+   // update the file size in the directory entry
+   if(!fat_update_in_dir(parentCluster, filename, &dir)) {
       debug_printf("Error updating directory entry\n");
       return -3;
    }
@@ -736,30 +682,24 @@ int fat_resize_file(char *path, uint32_t size) {
    return 0;
 }
 
-int fat_write_file_at(char *path, uint8_t *buffer, uint32_t offset, uint32_t size, int task) {
+int fat_write_file_at(int parentCluster, char *filename, uint8_t *buffer, uint32_t offset, uint32_t size, int task) {
    fat_dir_t dir;
-   if(!fat_parse_path(path, true, &dir)) {
-      debug_printf("Error: file not found for path '%s'\n", path);
+   if(!fat_find_in_dir(parentCluster, filename, &dir))
       return -1;
-   }
-
-   char parentpath[MAX_PATH];
-   strsplit_last(parentpath, NULL, path, '/');
-   bool inroot = strequ(parentpath, "/") || strequ(parentpath, "");
 
    uint32_t clusterNo = dir.firstClusterNo;
    uint32_t clusterSize = fat_bpb->sectorsPerCluster * fat_bpb->bytesPerSector;
    uint32_t oldsize = dir.fileSize;
 
-   if(!fat_valid_cluster(clusterNo)) {
-      debug_printf("Error: '%s' has bad first cluster %u\n", path, clusterNo);
-      return -1;
+   if(clusterNo != 0 && !fat_valid_cluster(clusterNo)) {
+      debug_printf("Error: '%s' has bad first cluster %u\n", filename, clusterNo);
+      return -2;
    }
 
    uint8_t *clusterBuf = kmalloc(clusterSize);
    if(!clusterBuf) {
       debug_printf("fat_write_file_at: couldn't allocate cluster buffer\n");
-      return -4;
+      return -3;
    }
 
    uint32_t newsize = offset + size;
@@ -768,7 +708,7 @@ int fat_write_file_at(char *path, uint8_t *buffer, uint32_t offset, uint32_t siz
       if(allocated < 0) {
          debug_printf("Error extending cluster chain\n");
          kfree(clusterBuf);
-         return -2;
+         return -4;
       }
    }
 
@@ -780,7 +720,7 @@ int fat_write_file_at(char *path, uint8_t *buffer, uint32_t offset, uint32_t siz
       if(!fat_valid_cluster(next)) {
          debug_printf("fat_write_file_at: hit eof/bad cluster before offset");
          kfree(clusterBuf);
-         return -3;
+         return -5;
       }
       curCluster = next;
       offset_remaining -= clusterSize;
@@ -804,7 +744,7 @@ int fat_write_file_at(char *path, uint8_t *buffer, uint32_t offset, uint32_t siz
          if(!hd_read(sectorAddr, clusterSize, clusterBuf, 0)) {
             debug_printf("Error reading cluster %u\n", curCluster);
             kfree(clusterBuf);
-            return -4;
+            return -6;
          }
       }
       int copied = copy_from_task(task, clusterBuf + write_offset, buffer + bytesWritten, consumed);
@@ -835,56 +775,24 @@ int fat_write_file_at(char *path, uint8_t *buffer, uint32_t offset, uint32_t siz
    if(offset + bytesWritten > oldsize) {
       // update the file size in the directory entry
       dir.fileSize = offset + bytesWritten;
-      char name[9], extension[4];
-      strcpy_fixed((char*)name, (char*)dir.filename, 8);
-      strcpy_fixed((char*)extension, (char*)dir.filename+8, 3);
-      strsplit((char*)name, NULL, (char*)name, ' '); // null terminate at first space
-      strsplit((char*)extension, NULL, (char*)extension, ' '); // null terminate at first space
-      fat_dir_t parentDir;
-      int firstCluster = 0;
-      if(!inroot && !fat_parse_path(path, false, &parentDir)) {
-         debug_printf("Parent dir '%s' not found\n", parentpath);
-         return -3;
-      }
-      if(!inroot)
-         firstCluster = parentDir.firstClusterNo;
-
-      if(!fat_update_in_dir(firstCluster, name, extension, &dir)) {
+      if(!fat_update_in_dir(parentCluster, filename, &dir)) {
          debug_printf("Error updating directory entry\n");
-         return -3;
+         return -7;
       }
    }
 
    return bytesWritten;
 }
 
-bool fat_new_dir(char *path) {
-   char dirname[MAX_PATH], parentpath[MAX_PATH];
-   strsplit_last(parentpath, dirname, path, '/');
-   if(strequ(parentpath, ""))
-      strcpy(parentpath, "/");
-   if(strlen(dirname) > 8) {
-      debug_printf("Dir name too long\n");
-      return false;
-   }
-   strtoupper(dirname);
-   debug_printf("Creating dir %s in parent %s\n", dirname, parentpath);
-   bool inroot = strequ(parentpath, "/");
-   fat_dir_t parent = {0};
-   if(!inroot) {
-      if(!fat_parse_path(parentpath, true, &parent)) {
-         debug_printf("Parent not found\n", path);
-         return false;
-      }
-   }
-
+bool fat_new_dir(int parentCluster, char *filename) {
    // create dir
    fat_dir_t dir;
    memset(&dir, 0, sizeof(fat_dir_t));
 
-   memset(dir.filename, ' ', 11);
-   strcpy_fixed((char*)dir.filename, dirname, strlen(dirname));
-   dir.filename[strlen(dirname)] = ' ';
+   if(!fat_format_filename(filename, (char*)dir.filename)) {
+      debug_printf("fat_new_dir: invalid name '%s'\n", filename);
+      return false;
+   }
    dir.attributes = 0x10; // directory
    dir.firstClusterNo = 0; // to be set later
    dir.fileSize = 0;
@@ -923,7 +831,7 @@ bool fat_new_dir(char *path) {
    dotdot_entry.filename[0] = '.';
    dotdot_entry.filename[1] = '.';
    dotdot_entry.attributes = 0x10;
-   dotdot_entry.firstClusterNo = inroot ? 0 : parent.firstClusterNo;
+   dotdot_entry.firstClusterNo = parentCluster;
    dotdot_entry.fileSize = 0;
 
     // zero new cluster
@@ -949,14 +857,11 @@ bool fat_new_dir(char *path) {
 
    uint32_t bufSize;
    uint32_t dirAddr;
-   uint8_t *dirBuf = fat_dir_acquire(inroot ? 0 : parent.firstClusterNo, &dirAddr, &bufSize);
+   uint8_t *dirBuf = fat_dir_acquire(parentCluster, &dirAddr, &bufSize);
 
    bool success = false;
-   bool exists = false;
 
-   if(!dirBuf) {
-      debug_printf("fat_new_dir: failed reading directory '%s'\n", parentpath);
-   } else {
+   if(dirBuf) {
       // look for free entry in dir
       int entries = bufSize / sizeof(fat_dir_t);
       int freeEntry = -1;
@@ -964,7 +869,6 @@ bool fat_new_dir(char *path) {
          fat_dir_t *fat_dir = (fat_dir_t*)(dirBuf + i * sizeof(fat_dir_t));
          if(memcmp((char*)fat_dir->filename, (char*)dir.filename, 11) == 0) {
             debug_printf("Error: dir already exists\n");
-            exists = true;
             break;
          }
 
@@ -975,15 +879,10 @@ bool fat_new_dir(char *path) {
       }
 
       if(freeEntry >= 0) {
-         if(!fat_dir_write_entry(dirBuf, dirAddr, freeEntry, &dir)) {
-            debug_printf("Error writing directory entry for '%s'\n", path);
-         } else {
-            debug_writestr("Updating FAT table\n");
-            if(fat_table_flush_cache(freeCluster, freeCluster))
-               success = true;
+         if(fat_dir_write_entry(dirBuf, dirAddr, freeEntry, &dir)
+         && fat_table_flush_cache(freeCluster, freeCluster)) {
+            success = true;
          }
-      } else if(!exists) {
-         debug_printf("No free entry found in '%s'\n", parentpath);
       }
    }
 
@@ -1145,73 +1044,50 @@ uint8_t *fat_read_file(uint16_t clusterNo, uint32_t size) {
 
 }
 
-bool fat_rename(char *path, char *filename) {
+bool fat_rename(int parentCluster, char *filename, char *newname) {
    // get parent
-   char parentpath[MAX_PATH], oldname[16], name[9], extension[4];
-
-   strsplit_last(parentpath, oldname, path, '/');
-   strsplit(name, extension, oldname, '.');
-
-   if(parentpath[strlen(parentpath)-1] != '/') {
-      // dir, append /
-      strcat(parentpath, "/");
-   }
-
-   uint32_t dirAddr;
-   uint32_t dirSize;
-
-   uint16_t clusterNo = 0; // root
-   if(!strequ(parentpath, "/")) {
-      fat_dir_t dir;
-      if(!fat_parse_path(parentpath, false, &dir)) {
-         debug_printf("fat_rename: Parent '%s' not found\n", parentpath);
-         return false;
-      }
-      clusterNo = dir.firstClusterNo;
-   }
-
-   uint8_t *dirBuf = fat_dir_acquire(clusterNo, &dirAddr, &dirSize);
+   uint32_t dirAddr, dirSize;
+   uint8_t *dirBuf = fat_dir_acquire(parentCluster, &dirAddr, &dirSize);
    if(!dirBuf) {
       debug_printf("fat_rename: failed reading directory\n");
       return false;
    }
 
-   char newfilename[12];
-   newfilename[11] = '\0';
-   memset(newfilename, ' ', 11);
-   char newfile[9], newext[4];
-   strsplit(newfile, newext, filename, '.');
-   strncpy(newfilename, newfile, strlen(newfile));
-   newfilename[strlen(newfile)] = ' ';
-   strncpy(newfilename+8, newext, strlen(newext));
-   newfilename[8+strlen(newext)] = ' ';
-
-   int entries = dirSize / sizeof(fat_dir_t);
-   bool match = false;
-   bool success = true;
-   for(int i = 0; i < entries; i++) {
-      fat_dir_t *fat_dir = (fat_dir_t*)(dirBuf + i * sizeof(fat_dir_t));
-      if(fat_entry_matches_filename(fat_dir, name, extension)) {
-         match = true;
-         fat_dir_t renamed = *fat_dir;
-         strncpy((char*)renamed.filename, newfilename, 11);
-         debug_printf("fat_rename: Renaming to '%s'\n", newfilename);
-         if(!fat_dir_write_entry(dirBuf, dirAddr, i, &renamed)) {
-            debug_printf("fat_rename: Error writing directory\n");
-            success = false;
-            break;
-         }
-      }
-   }
-   fat_dir_release(dirBuf);
-   if(!match) {
-      debug_printf("fat_rename: File not found\n");
+   char fat_newname[11];
+   if(!fat_format_filename(newname, fat_newname)) {
+      debug_printf("fat_rename: invalid name\n");
+      fat_dir_release(dirBuf);
       return false;
    }
+
+   int entries = dirSize / sizeof(fat_dir_t);
+   int found_i = -1;
+   for(int i = 0; i < entries; i++) {
+      fat_dir_t *fat_dir = (fat_dir_t*)(dirBuf + i * sizeof(fat_dir_t));
+      if(fat_entry_matches_filename(fat_dir, newname) && !strequ(filename, newname)) {
+         // file with name already exists
+         fat_dir_release(dirBuf);
+         return false;
+      }
+      if(fat_entry_matches_filename(fat_dir, filename))
+         found_i = i;
+   }
+   if(found_i < 0) {
+      debug_printf("fat_rename: File not found\n");
+      fat_dir_release(dirBuf);
+      return false;
+   }
+   fat_dir_t *file = (fat_dir_t*)(dirBuf + found_i * sizeof(fat_dir_t));
+   memcpy(file->filename, fat_newname, 11);
+   bool success = fat_dir_write_entry(dirBuf, dirAddr, found_i, file);
+   fat_dir_release(dirBuf);
+   if(!success)
+      debug_printf("fat_rename: Error writing directory\n");
+
    return success;
 }
 
-bool fat_follow_path_chain(char *pathElement, fat_dir_t *dir, fat_dir_t *out_dir) {
+bool fat_follow_path_chain(int firstClusterNo, char *pathElement, fat_dir_t *dir, fat_dir_t *out_dir) {
    int len = strlen(pathElement);
    if(len == 0) {
       if(!dir)
@@ -1220,157 +1096,109 @@ bool fat_follow_path_chain(char *pathElement, fat_dir_t *dir, fat_dir_t *out_dir
          *out_dir = *dir;
       return true;
    }
-   
-      
+
    if(len > 12)
       return false;
 
-   char name[9], ext[4];
-   if(strequ(pathElement, "..")) {
-      strcpy(name, pathElement);
-      ext[0] = '\0';
-   } else if(strequ(pathElement, ".")) {
+   if(strequ(pathElement, ".")) {
       if(dir)
          *out_dir = *dir;
       else
          fat_set_dummy_root(out_dir);
       return true;
-   } else if(!strsplit(name, ext, pathElement, '.')) {
-      strcpy(name, pathElement);
-      ext[0] = '\0';
    }
 
-   if(dir == NULL) {
-      return fat_find_in_root((char*)name, (char*)ext, out_dir);
-   } else {
-      return fat_find_in_dir(dir->firstClusterNo, (char*)name, (char*)ext, out_dir);
-   }
+   return fat_find_in_dir(firstClusterNo, pathElement, out_dir);
 }
 
-bool fat_parse_path(char *path, bool isFile, fat_dir_t *dir) {
+bool fat_parse_path_rel(int startCluster, char *path, bool isFile, int *out_parentCluster, fat_dir_t *out_dir) {
    if(strlen(path) >= MAX_PATH) return false;
    char pathRemaining[MAX_PATH], tmp[MAX_PATH], pathElement[MAX_PATH];
    strcpy(pathRemaining, path);
 
-   int i = 0; // arg no
-
-   fat_dir_t *curDir = NULL; // NULL = root
    fat_dir_t readDir;
+   fat_set_dummy_root(&readDir);
+   readDir.firstClusterNo = startCluster;
+   fat_dir_t *curDir = startCluster == 0 ? NULL : &readDir; // NULL = root
+   int clusterNo = startCluster;
+
+   if(out_parentCluster)
+      *out_parentCluster = -1;
+
    while(strsplit(pathElement, tmp, pathRemaining, '/')) {
       strcpy(pathRemaining, tmp);
 
-      if(strlen(pathElement) == 0) {
-         if(i == 0)
-            curDir = NULL; // begins with /, set environment to root
-         // otherwise ignore
+      if(strlen(pathElement) == 0)
          continue;
-      }
 
-      if(!fat_follow_path_chain(pathElement, curDir, &readDir))
+      if(!fat_follow_path_chain(clusterNo, pathElement, curDir, &readDir))
          return false; // not found
+
+      if(!(readDir.attributes & 0x10))
+         return false; // intermediate element isn't a dir
+
+      clusterNo = readDir.firstClusterNo;
 
       if(readDir.firstClusterNo == 0) // dummy root dir
          curDir = NULL;
       else
          curDir = &readDir;
-
-      i++;
    }
+
+   if(out_parentCluster)
+      *out_parentCluster = clusterNo;
 
    if(!isFile) {
       // don't follow into the file itself
       if(curDir)
-         *dir = *curDir;
+         *out_dir = *curDir;
       else
-         fat_set_dummy_root(dir); // parent is root
+         fat_set_dummy_root(out_dir); // parent is root
       return true;
    }
    
-   if(!fat_follow_path_chain(pathRemaining, curDir, &readDir))
+   if(!fat_follow_path_chain(clusterNo, pathRemaining, curDir, &readDir))
       return false;
 
-   *dir = readDir;
+   *out_dir = readDir;
    return true;
 }
 
-bool fat_delete_file(char *path) {
-   fat_dir_t file;
-   if(!fat_parse_path(path, true, &file)) {
-      debug_printf("fat_delete_file: '%s' not found\n", path);
-      return false;
-   }
-
-   // read name/extension directly from stored 8.3 entry
-   char name[9], extension[4];
-   strcpy_fixed(name, (char*)file.filename, 8);
-   strcpy_fixed(extension, (char*)file.filename+8, 3);
-   strsplit(name, NULL, name, ' ');
-   strsplit(extension, NULL, extension, ' ');
-
-   fat_dir_t deleted = file;
-   deleted.filename[0] = 0xE5;
-
-   char parentpath[MAX_PATH];
-   strsplit_last(parentpath, NULL, path, '/');
-   if(strequ(parentpath, "")) strcpy(parentpath, "/");
-   bool inroot = strequ(parentpath, "/");
-
-   uint16_t parentCluster = 0;
-   if(!inroot) {
-      fat_dir_t parent;
-      if(!fat_parse_path(parentpath, true, &parent)) {
-         debug_printf("fat_delete_file: parent '%s' not found\n", parentpath);
-         return false;
-      }
-      parentCluster = parent.firstClusterNo;
-   }
-
-   bool ok = fat_update_in_dir(parentCluster, name, extension, &deleted);
-   if(ok) {
-      // free cluster chain
-      uint16_t head = file.firstClusterNo;
-      uint16_t cur = head;
-      uint32_t min = cur;
-      uint32_t max = cur;
-      while(fat_valid_cluster(cur)) {
-         uint16_t next = ((uint16_t*)fat_table)[cur];
-         if(!fat_table_update_cluster(cur, 0))
-            ok = false;
-         if(cur < min) min = cur;
-         if(cur > max) max = cur;
-         cur = next;
-      }
-      if(!fat_table_flush_cache(min, max))
-         ok = false;
-      if(!ok)
-         debug_printf("FAT error: failed freeing chain from cluster %u\n", head);
-   }
-   return ok;
+// relative to root
+bool fat_parse_path(char *path, bool isFile, fat_dir_t *out_dir) {
+   return fat_parse_path_rel(0, path, isFile, NULL, out_dir);
 }
 
-bool fat_delete_dir(char *path) {
-   fat_dir_t dir;
-   if(!fat_parse_path(path, true, &dir)) {
-      debug_printf("fat_delete_dir: '%s' not found\n", path);
-      return false;
+static bool fat_free_cluster_chain(uint32_t firstCluster) {
+   bool ok = true;
+   uint16_t head = firstCluster;
+   uint16_t cur = head;
+   uint32_t min = cur;
+   uint32_t max = cur;
+   while(fat_valid_cluster(cur)) {
+      uint16_t next = ((uint16_t*)fat_table)[cur];
+      if(!fat_table_update_cluster(cur, 0))
+         ok = false;
+      if(cur < min) min = cur;
+      if(cur > max) max = cur;
+      cur = next;
    }
-   if(!(dir.attributes & 0x10)) {
-      debug_printf("fat_delete_dir: '%s' is not a directory\n", path);
-      return false;
-   }
+   if(!fat_table_flush_cache(min, max))
+      ok = false;
+   if(ok) return true;
+   debug_printf("FAT error: failed freeing chain from cluster %u\n", head);
+   return false;
+}
 
+static bool fat_dir_is_empty(uint32_t firstCluster) {
    // check directory is empty (only . and .. entries allowed)
-   uint32_t clusterSize = fat_bpb->sectorsPerCluster * fat_bpb->bytesPerSector;
-   uint32_t dirFirstSector = ((dir.firstClusterNo - 2) * fat_bpb->sectorsPerCluster) + firstDataSector;
-   uint8_t *dirBuf = hd_reada(baseAddr + dirFirstSector * fat_bpb->bytesPerSector, clusterSize, 0);
-   if(!dirBuf) {
-      debug_printf("fat_delete_dir: failed reading '%s'\n", path);
-      return false;
-   }
-   int entries = clusterSize / sizeof(fat_dir_t);
+   uint32_t dirSize;
+   fat_dir_t *dirBuf = fat_read_dir(firstCluster, &dirSize);
+   if(!dirBuf) return false;
+   int entries = dirSize/sizeof(fat_dir_t);
    bool empty = true;
    for(int i = 0; i < entries; i++) {
-      fat_dir_t *e = (fat_dir_t*)(dirBuf + i * sizeof(fat_dir_t));
+      fat_dir_t *e = &dirBuf[i];
       if(e->filename[0] == 0) break;
       if(e->filename[0] == 0xE5) continue; // deleted
       if(e->filename[0] == '.' && (e->filename[1] == ' ' || e->filename[1] == '.')) continue; // . or ..
@@ -1378,57 +1206,41 @@ bool fat_delete_dir(char *path) {
       break;
    }
    kfree(dirBuf);
+   return empty;
+}
 
-   if(!empty) {
-      debug_printf("fat_delete_dir: '%s' is not empty\n", path);
+bool fat_delete_entry(int parentCluster, fat_dir_t entry, char *filename, bool is_dir) {
+   if(((entry.attributes & 0x10)!=0) != is_dir) {
+      debug_printf("fat_delete_entry: invalid file type\n");
+      return false;
+   }
+   if(is_dir && !fat_dir_is_empty(entry.firstClusterNo)) {
+      debug_printf("fat_delete_entry: dir is not empty\n");
       return false;
    }
 
-   char name[9];
-   strcpy_fixed(name, (char*)dir.filename, 8);
-   strsplit(name, NULL, name, ' ');
-
-   fat_dir_t deleted = dir;
-   deleted.filename[0] = 0xE5;
-
-   char dirname[MAX_PATH], parentpath[MAX_PATH];
-   strsplit_last(parentpath, dirname, path, '/');
-   if(strequ(parentpath, "")) strcpy(parentpath, "/");
-   bool inroot = strequ(parentpath, "/");
-
-   uint16_t parentCluster = 0;
-   if(!inroot) {
-      fat_dir_t parent;
-      if(!fat_parse_path(parentpath, true, &parent)) {
-         debug_printf("fat_delete_dir: parent '%s' not found\n", parentpath);
-         return false;
-      }
-      parentCluster = parent.firstClusterNo;
-   }
-
-   bool ok = fat_update_in_dir(parentCluster, name, "", &deleted);
-   if(ok) {
-      // free cluster chain
-      uint16_t head = dir.firstClusterNo;
-      uint16_t cur = head;
-      uint32_t min = cur;
-      uint32_t max = cur;
-      while(fat_valid_cluster(cur)) {
-         uint16_t next = ((uint16_t*)fat_table)[cur];
-         if(!fat_table_update_cluster(cur, 0))
-            ok = false;
-         if(cur < min) min = cur;
-         if(cur > max) max = cur;
-         cur = next;
-      }
-      if(!fat_table_flush_cache(min, max))
-         ok = false;
-      if(!ok)
-         debug_printf("FAT error: failed freeing chain from cluster %u\n", head);
-   }
+   entry.filename[0] = 0xE5; // mark as deleted in parent dir
+   bool ok = fat_update_in_dir(parentCluster, filename, &entry);
+   if(ok) ok = fat_free_cluster_chain(entry.firstClusterNo);
    return ok;
 }
 
-fat_bpb_t fat_get_bpb() {
-   return *fat_bpb;
+bool fat_find_dir_name(int parentCluster, int cluster, char name[FS_MAX_FILENAME]) {
+   uint32_t bytes;
+   fat_dir_t *items = fat_read_dir(parentCluster, &bytes);
+   if(!items) return false;
+
+   bool found = false;
+   for(uint32_t i = 0; i < bytes/sizeof(fat_dir_t); i++) {
+      fat_dir_t *item = &items[i];
+      if(item->filename[0] == 0) break; // no more files/dirs in directory
+      if(item->filename[0] == 0xE5) continue; // deleted entry
+      if((item->attributes & 0x10) && item->firstClusterNo == cluster) {
+         fat_to_fs_filename(item, name);
+         found = true;
+         break;
+      }
+   }
+   kfree(items);
+   return found;
 }

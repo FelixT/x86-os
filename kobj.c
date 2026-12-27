@@ -48,8 +48,8 @@ const kobj_t kobjs[KOBJ_NONE+1] = {
       .stop_func = NULL,
       .connect_func = NULL,
       .map_func = NULL,
-      .default_rights = KOBJ_RIGHT_READ|KOBJ_RIGHT_WRITE|KOBJ_RIGHT_TRANSFER|KOBJ_RIGHT_DUPLICATE,
-      .control_func = NULL
+      .default_rights = KOBJ_RIGHT_READ|KOBJ_RIGHT_WRITE|KOBJ_RIGHT_TRANSFER|KOBJ_RIGHT_DUPLICATE|KOBJ_RIGHT_CONTROL,
+      .control_func = &fs_control
    },
    [KOBJ_PORT] = {
       .type = KOBJ_PORT,

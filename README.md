@@ -102,7 +102,9 @@ Tasks are loaded from ELF32 binaries. I/O (e.g. keypress, mouse move) is process
 
 Tasks interact with kernel subsystems via syscalls, available calls are defined in api.h.
 
-File I/O uses a kernel FAT16 driver which reads from an HDD using ATA PIO mode. User mode filesystem access is done via a VFS using UNIX style syscalls (open, read, write, close). Reads and writes can yield during execution to avoid blocking kernel processing.
+File I/O uses a kernel FAT16 driver which reads from an HDD using ATA PIO mode, backed by a block cache. User mode filesystem access is done via a VFS using modern UNIX style syscalls (openat, read, write, close). Reads and writes can yield during execution to avoid blocking kernel processing.
+
+Note: syscalls are not aimed to be POSIX compliant or stable.
 
 Networking drivers live in userland and support RTL8139.
 

@@ -7,16 +7,15 @@
 #include "window_t.h"
 #include "kobj.h"
 
-#define FS_MAX_FILENAME 256
-
-typedef struct {
+typedef struct fs_file_data_t {
     uint32_t file_size;
     uint32_t first_cluster;
+    uint32_t parent_dir_cluster; // first cluster of parent dir
 } fs_file_data_t;
 
 #define FS_PIPE_BUF_SIZE 2048
 
-typedef struct {
+typedef struct fs_pipe_t {
     uint8_t buf[FS_PIPE_BUF_SIZE]; // ring buffer
     int read_pos;
     int write_pos;
@@ -33,9 +32,11 @@ typedef struct {
     size_t write_size;
 } fs_pipe_t;
 
+typedef struct fs_file_t fs_file_t;
+
 typedef struct fs_file_t {
     bool active;
-    char path[FS_MAX_FILENAME];
+    char filename[FS_MAX_FILENAME];
     int flags;
     uint8_t type;
     int window_index; // terminal window for terms
@@ -43,19 +44,22 @@ typedef struct fs_file_t {
     uint32_t current_pos;
     fs_file_data_t *data;
     fs_pipe_t *pipe;
+
+    fs_file_t *next; // open_files
 } fs_file_t;
 
-typedef struct {
+// simplified struct for listing directory contents
+typedef struct fs_dir_entry_t {
     char filename[FS_MAX_FILENAME];
     int type;
     uint32_t file_size;
     bool hidden;
-} fs_dir_entry_t; // simplified struct for listing directory contents
+} fs_dir_entry_t;
 
-#define FS_TYPE_FILE 0
-#define FS_TYPE_DIR 1
-#define FS_TYPE_TERM 2
-#define FS_TYPE_PIPE 3
+// details needed for navigation - used to resolve paths relative to dir
+typedef struct fs_dir_nav_t {
+    uint32_t first_cluster; // 0 for root
+} fs_dir_nav_t;
 
 #define SEEK_SET 0
 #define SEEK_CUR 1
@@ -74,27 +78,27 @@ typedef struct {
 #define FS_WRITE_WAIT -3
 
 uint8_t *fs_read_file_kernel(char *path, int *size);
-uint8_t *fs_read_handle_kernel(process_t *process, handle_t file_h, int *fsize, char *path_out);
+uint8_t *fs_read_handle_kernel(process_t *process, handle_t file_h, int *fsize, char *name_out, char *path_out);
 
-kobj_handle_t fs_open(process_t *process, char *path, int flags);
+kobj_handle_t fs_open(process_t *process, kobj_handle_t dir, char *path, int flags);
 void fs_free(kobj_inst_t *inst);
 void fs_close(fs_file_t *file);
 bool fs_exists(char *path);
 int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task);
 int fs_read(fs_file_t *file, void *buffer, size_t size, int task);
-bool fs_mkdir(char *path);
-kobj_handle_t fs_new(process_t *process, char *path, int flags);
-bool fs_unlink(char *path);
-bool fs_rmdir(char *path);
-bool fs_rename(char *oldpath, char *newname);
+bool fs_mkdir(process_t *process, handle_t parent_dir_h, char *path);
+bool fs_unlink(process_t *process, handle_t parent_dir_h, char *path);
+bool fs_rmdir(process_t *process, handle_t parent_dir_h, char *path);
+bool fs_rename(fs_file_t *file, char *newname);
 int fs_read_dir(char *path, fs_dir_entry_t *entries, int max, int task);
 int fs_filesize(fs_file_t *file);
-int fs_filesize_path(char *path);
 int fs_seek(fs_file_t *file, int offset, int type);
 bool fs_create_pipe(process_t *process, kobj_handle_t *read_end, kobj_handle_t *write_end);
 bool fs_pipe_wake_reader(fs_pipe_t *pipe);
 bool fs_pipe_wake_writer(fs_pipe_t *pipe);
 int fs_truncate(fs_file_t *file, int size);
 void fs_read_window_callback(gui_window_t *window, bool eof);
+bool fs_control(kobj_ref_t *ref, process_t *process, int operation, uint32_t arg, uint32_t *out);
+kobj_ref_t *fs_get_ref(process_t *process, handle_t h, uint32_t rights);
 
 #endif

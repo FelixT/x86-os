@@ -23,8 +23,6 @@ typedef enum {
    API_GET_DATE,
    API_RETURN_WINDOW_WIDTH,
    API_RETURN_WINDOW_HEIGHT,
-   API_RESERVED_5,
-   API_RESERVED_6,
    API_SET_WINDOW_SETTING,
    API_GET_WINDOW_SETTING,
    API_SET_WINDOW_POSITION,
@@ -34,28 +32,16 @@ typedef enum {
    API_SET_WINDOW_MINIMISED,
    API_READ_DIR,
    API_GET_WINDOW_POSITION,
-   API_RESERVED_7,
-   API_RESERVED_8,
-   API_RESERVED_9,
    API_QUEUE_EVENT,
    API_SLEEP,
    API_LAUNCH_TASK,
    API_GET_SETTING,
-   API_RESERVED_10,
    API_SET_SETTING,
-   API_RESERVED_11,
    API_REDRAW_REGION,
-   API_RESERVED_12,
-   API_RESERVED_13,
-   API_RESERVED_14,
-   API_NEW_FILE,
    API_SET_WINDOW_TITLE,
    API_SET_WORKING_DIR,
    API_GET_WORKING_DIR,
-   API_RESERVED_15,
-   API_RESERVED_16,
    API_READ,
-   API_SEEK,
    API_DEBUG_WRITE_STR,
    API_MKDIR,
    API_SBRK,
@@ -66,7 +52,6 @@ typedef enum {
    API_SCROLL_TO,
    API_GET_TIMER_TICK,
    API_RENAME,
-   API_FSIZE,
    API_SET_WINDOW_SIZE,
    API_GET_FONT_INFO,
    API_CREATE_WINDOW,
@@ -79,7 +64,6 @@ typedef enum {
    API_RMDIR,
    API_PIPE,
    API_UNPAUSE,
-   API_RESERVED_17,
    API_CLOSE,
    API_DUP_HANDLE,
    API_GET_TIME,
@@ -94,8 +78,6 @@ typedef enum {
    API_DMA,
    API_CLOSE_HANDLE,
    API_ESCALATE,
-   API_FPSIZE,
-   API_TRUNCATE,
    API_CREATE_PORT,
    API_PORT_CONNECT,
    API_OVERRIDE_MSG,
@@ -103,8 +85,6 @@ typedef enum {
    API_MSG_READ,
    API_WAIT_ON_RECEIVE,
    API_SNOOZE,
-   API_RESERVED_18,
-   API_RESERVED_19,
    API_MSG_CALL,
    API_MSG_RECEIVE,
    API_MSG_REPLY,
@@ -112,6 +92,14 @@ typedef enum {
 } api_call_t;
 
 #define MAX_PATH 256
+
+#define FS_TYPE_FILE 0
+#define FS_TYPE_DIR 1
+#define FS_TYPE_TERM 2
+#define FS_TYPE_PIPE 3
+
+#define FS_MAX_FILENAME 13 // 8+(dot)+3+(null terminator)
+
 
 typedef struct api_task_t {
    int id;
@@ -302,6 +290,18 @@ typedef enum {
    PCI_CTRL_IRQ_PORT, // arg: port handle
    PCI_CTRL_IRQ_ACK
 } pci_ctrl_t;
+
+typedef enum {
+   FS_CTRL_SIZE, // returns file size
+   FS_CTRL_TYPE,
+   FS_CTRL_SEEK,
+   FS_CTRL_TRUNCATE
+} fs_ctrl_t;
+
+typedef struct fs_seek_t {
+   int offset;
+   int type;
+} fs_seek_t;
 
 typedef enum {
    KOBJ_DMA,

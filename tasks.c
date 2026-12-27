@@ -1653,13 +1653,13 @@ kobj_handle_t get_process_stdio(process_t *process, int fd) {
    if(h < 0) {
       switch(fd) {
          case 0:
-            h = fs_open(process, "/dev/stdin", FS_FLAG_READONLY);
+            h = fs_open(process, -1, "/dev/stdin", FS_FLAG_READONLY);
             break;
          case 1:
-            h = fs_open(process, "/dev/stdout", FS_FLAG_WRITEONLY);
+            h = fs_open(process, -1, "/dev/stdout", FS_FLAG_WRITEONLY);
             break;
          case 2:
-            h = fs_open(process, "/dev/stderr", FS_FLAG_WRITEONLY);
+            h = fs_open(process, -1, "/dev/stderr", FS_FLAG_WRITEONLY);
             break;
       }
    }

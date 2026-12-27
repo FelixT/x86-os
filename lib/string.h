@@ -22,7 +22,7 @@ void uinttostr(uint32_t num, char* out);
 void inttostr(int num, char* out);
 int vsnprintf(char *buffer, size_t size, char *format, va_list args);
 void sprintf(char *buffer, char *format, ...);
-void snprintf(char *buffer, size_t size, char *format, ...);
+int snprintf(char *buffer, size_t size, char *format, ...);
 char *strchr(const char *str, int c);
 char *strrchr(const char *str, int c);
 char *strcat(char *dest, const char *src);

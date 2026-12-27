@@ -35,6 +35,25 @@ static inline void yield() {
    );
 }
 
+static inline bool hcontrol(handle_t h, int operation, uint32_t arg, uint32_t *out) {
+   bool success;
+   uint32_t out_val;
+   asm volatile(
+      "int $0x30"
+      : "=b" (success),
+      "=c" (out_val)
+      : "a" (API_CONTROL_HANDLE),
+      "b" (h),
+      "c" (operation),
+      "d" (arg)
+      : "cc", "memory"
+   );
+
+   if(out)
+      *out = out_val;
+   return success;
+}
+
 static inline surface_t get_surface_w(int window) {
    surface_t surface;
    asm volatile (
@@ -166,54 +185,63 @@ static inline int get_height() {
    return get_height_w(-1);
 }
 
-static inline bool mkdir(char *path) {
+static inline bool mkdirat(handle_t dir, char *path) {
    int success;
    asm volatile (
       "int $0x30"
       : "=b" (success)
       : "a" (API_MKDIR),
-      "b" ((uint32_t)path)
+      "b" (dir),
+      "c" ((uint32_t)path)
+      : "cc", "memory"
+   );
+   return (bool)success;
+}
+
+static inline bool mkdir(char *path) {
+   return mkdirat(-1, path);
+}
+
+static inline bool unlinkat(handle_t dir, char *path) {
+   int success;
+   asm volatile (
+      "int $0x30"
+      : "=b" (success)
+      : "a" (API_UNLINK),
+      "b" (dir),
+      "c" ((uint32_t)path)
       : "cc", "memory"
    );
    return (bool)success;
 }
 
 static inline bool unlink(char *path) {
+   return unlinkat(-1, path);
+}
+
+static inline bool rmdirat(handle_t fd, char *path) {
    int success;
    asm volatile (
       "int $0x30"
       : "=b" (success)
-      : "a" (API_UNLINK),
-      "b" ((uint32_t)path)
+      : "a" (API_RMDIR),
+      "b" (fd),
+      "c" ((uint32_t)path)
       : "cc", "memory"
    );
    return (bool)success;
 }
 
 static inline bool rmdir(char *path) {
-   int success;
-   asm volatile (
-      "int $0x30"
-      : "=b" (success)
-      : "a" (API_RMDIR),
-      "b" ((uint32_t)path)
-      : "cc", "memory"
-   );
-   return (bool)success;
+   return rmdirat(-1, path);
 }
 
-static inline int seek(int fd, int offset, int type) {
-   int pos;
-   asm volatile (
-      "int $0x30"
-      : "=b" (pos)
-      : "a" (API_SEEK),
-      "b" (fd),
-      "c" (offset),
-      "d" (type)
-      : "cc", "memory"
-   );
-   return pos;
+static inline int seek(handle_t fd, int offset, int type) {
+   fs_seek_t args = {.offset = offset, .type = type};
+   int out;
+   if(!hcontrol(fd, FS_CTRL_SEEK, (uint32_t)&args, (uint32_t*)&out))
+      return -1;
+   return out;
 }
 
 static inline void bmp_draw(uint8_t *bmp, int x, int y, int scale, bool white_is_transparent) {
@@ -259,13 +287,6 @@ static inline void clear_w(int w) {
 static inline void clear() {
    clear_w(-1);
 }
-
-// from fs.h
-#define FS_MAX_FILENAME 255
-
-#define FS_TYPE_FILE 0
-#define FS_TYPE_DIR 1
-#define FS_TYPE_TERM 2
 
 typedef struct {
    char filename[FS_MAX_FILENAME];
@@ -444,57 +465,36 @@ static inline void getwd(char *buf) {
 #define FS_FLAG_APPEND 8
 #define FS_FLAG_CREATE 16
 
-static inline int open(char *path, int flag) {
-   int fd;
+static inline handle_t openat(handle_t dir, char *path, int flag) {
+   handle_t fd;
    asm volatile (
       "int $0x30"
       : "=b" (fd)
       : "a" (API_OPEN),
-      "b" ((uint32_t)path),
-      "c" (flag)
+      "b" (dir),
+      "c" ((uint32_t)path),
+      "d" (flag)
       : "cc", "memory"
    );
    return fd;
 }
 
-static inline int fsize(int fd) {
-   int size;
-   asm volatile (
-      "int $0x30"
-      : "=b" (size)
-      : "a" (API_FSIZE),
-      "b" ((uint32_t)fd)
-      : "cc", "memory"
-   );
-   return size;
+static inline handle_t open(char *path, int flag) {
+   return openat(-1, path, flag);
 }
 
-static inline int fpsize(char *path) {
-   int size;
-   asm volatile (
-      "int $0x30"
-      : "=b" (size)
-      : "a" (API_FPSIZE),
-      "b" ((uint32_t)path)
-      : "cc", "memory"
-   );
-   return size;
+static inline int fsize(handle_t fd) {
+   int out;
+   if(!hcontrol(fd, FS_CTRL_SIZE, 0, (uint32_t*)&out))
+      return -1;
+   return out;
 }
 
-static inline int ftruncate(int fd, int size) {
-   int result;
-   asm volatile (
-      "int $0x30"
-      : "=b" (result)
-      : "a" (API_TRUNCATE),
-      "b" ((uint32_t)fd),
-      "c" ((uint32_t)size)
-      : "cc", "memory"
-   );
-   return result;
+static inline int ftruncate(handle_t fd, int size) {
+   return hcontrol(fd, FS_CTRL_TRUNCATE, size, NULL) ? 0 : -1;
 }
 
-static inline int read(int fd, char *buf, size_t count) {
+static inline int read(handle_t fd, char *buf, size_t count) {
    int c;
    asm volatile (
       "int $0x30"
@@ -522,18 +522,6 @@ static inline int write(int fd, char *buf, size_t count) {
    return c;
 }
 
-static inline int new_file(char *path) {
-   int fd;
-   asm volatile (
-      "int $0x30"
-      : "=b" (fd)
-      : "a" (API_NEW_FILE),
-      "b" ((uint32_t)path)
-      : "cc", "memory"
-   );
-   return fd;
-}
-
 static inline int close(int fd) {
    int r;
    asm volatile(
@@ -546,13 +534,13 @@ static inline int close(int fd) {
    return r;
 }
 
-static inline bool rename(char *path, char *newname) {
+static inline bool rename(handle_t file, char *newname) {
    int success;
    asm volatile (
       "int $0x30"
       : "=b" (success)
       : "a" (API_RENAME),
-      "b" ((uint32_t)path),
+      "b" (file),
       "c" ((uint32_t)newname)
       : "cc", "memory"
    );
@@ -927,25 +915,6 @@ static inline bool unmap(uint32_t addr) {
       "b" (addr)
       : "cc", "memory"
    );
-   return success;
-}
-
-static inline bool hcontrol(handle_t h, int operation, uint32_t arg, uint32_t *out) {
-   bool success;
-   uint32_t out_val;
-   asm volatile(
-      "int $0x30"
-      : "=b" (success),
-      "=c" (out_val)
-      : "a" (API_CONTROL_HANDLE),
-      "b" (h),
-      "c" (operation),
-      "d" (arg)
-      : "cc", "memory"
-   );
-
-   if(out)
-      *out = out_val;
    return success;
 }
 

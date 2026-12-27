@@ -12,13 +12,19 @@ void _start(int argc, char **args) {
    if(argc > 0 && strequ(args[0], "child")) {
       printf("child task\n");
 
-      // create shared memory
-      char *img1_path = "/bmp/bg2.bmp";
-      int img1_size = fpsize(img1_path);
-      if(img1_size <= 0) {
-         printf("loading img1 failed\n");
+      handle_t img_dir = open("/bmp/", 0);
+      if(img_dir < 0) {
+         printf("opening img dir failed\n");
          exit(1);
       }
+
+      // create shared memory
+      handle_t img1_file = openat(img_dir, "bg2.bmp", FS_FLAG_READONLY);
+      if(img1_file < 0) {
+         printf("opening img1 failed\n");
+         exit(1);
+      }
+      int img1_size = fsize(img1_file);
       handle_t shared = shared_create(img1_size);
       if(shared < 0) {
          printf("shared_create failed\n");
@@ -32,19 +38,28 @@ void _start(int argc, char **args) {
       }
 
       uint8_t *img1 = malloc(img1_size);
-      int fd = open(img1_path, 0);
-      read(fd, (char*)img1, img1_size);
-      close(fd);
+      if(read(img1_file, (char*)img1, img1_size) < 0) {
+         printf("read failed\n");
+         exit(1);
+      }
+      close(img1_file);
 
       bmp_draw(img1, 0, 0, 1, false);
       redraw();
 
-      char *img2_path = "/bmp/bg16.bmp";
-      int img2_size = fpsize(img2_path);
-      if(img2_size <= 0) {
-         printf("loading img2 failed\n");
+      handle_t img2_file = openat(img_dir, "bg16.bmp", FS_FLAG_READONLY);
+      if(img2_file < 0) {
+         printf("opening img2 failed");
          exit(1);
       }
+      int img2_size = fsize(img2_file);
+      uint8_t *img2 = malloc(img2_size);
+      if(read(img2_file, (char*)img2, img2_size) < 0) {
+         printf("read failed\n");
+         exit(1);
+      }
+      close(img2_file);
+      close(img_dir);
 
       handle_t conn_h;
       int r = port_connect("/prog8", &conn_h);
@@ -72,11 +87,6 @@ void _start(int argc, char **args) {
          printf("server rejected shared mem\n");
          exit(0);
       }
-
-      uint8_t *img2 = malloc(img2_size);
-      fd = open(img2_path, 0);
-      read(fd, (char*)img2, img2_size);
-      close(fd);
 
       clear();
       bmp_draw(img2, 0, 0, 1, false);

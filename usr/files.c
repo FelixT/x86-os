@@ -439,7 +439,7 @@ void add_file_callback(char *filename) {
       char path[512];
       get_abs_path(path, filename);
       debug_println("Creating file %s", path);
-      int fd = new_file(path);
+      int fd = open(path, FS_FLAG_CREATE);
       if(fd < 0) {
          char buffer[250];
          sprintf(buffer, "Failed to create file '%s'", path);
@@ -579,7 +579,17 @@ void rename_callback(char *out) {
       strcat(buffer, "/");
    strcat(buffer, entry->filename);
    debug_println("Renaming %s to %s", buffer, out);
-   rename(buffer, out);
+   handle_t f = open(buffer, 0);
+   if(f < 0) {
+      debug_println("renaming %s failed: not found\n", buffer);
+      return;
+   }
+   if(!rename(f, out)) {
+      debug_println("renaming %s failed\n", buffer);
+      close(f);
+      return;
+   }
+   close(f);
    // refresh
    refresh_dir_content();
    clear();

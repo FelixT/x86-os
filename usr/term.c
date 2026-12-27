@@ -341,7 +341,7 @@ void term_cmd_touch(char *arg) {
 
    get_abs_path(path, arg);
 
-   int fd = new_file(path);
+   int fd = open(path, FS_FLAG_CREATE);
    if(fd < 0) {
       printf("Failed to create file '%s'\n", path);
    } else {
@@ -436,10 +436,16 @@ void term_cmd_rename(char *arg) {
 
    char fullpath[256];
    get_abs_path(fullpath, path);
-
-   if(!rename(fullpath, newname)) {
-      printf("Renaming '%s' to '%s' failed\n", fullpath, newname);
+   handle_t f = open(fullpath, 0);
+   if(f < 0) {
+      printf("Renaming %s failed: not found\n", fullpath);
+      return;
    }
+
+   if(!rename(f, newname))
+      printf("Renaming '%s' to '%s' failed\n", fullpath, newname);
+
+   close(f);
 }
 
 void term_cmd_tasks() {

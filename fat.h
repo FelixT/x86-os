@@ -7,6 +7,7 @@
 #include "memory.h"
 #include "gui.h"
 #include "lib/string.h"
+#include "lib/api.h"
 
 // https://www.freebsd.org/cgi/man.cgi?query=newfs_msdos&apropos=0&sektion=0&manpath=FreeBSD+5.2-RELEASE&format=html
 // BPB / bios parameter block
@@ -54,22 +55,22 @@ typedef struct {
    uint32_t fileSize; // bytes
 } __attribute__((packed)) fat_dir_t;
 
-bool fat_parse_path(char *path, bool isFile, fat_dir_t *dir);
-uint8_t *fat_read_file(uint16_t clusterNo, uint32_t size);
 bool fat_setup();
-fat_dir_t *fat_read_dir(uint16_t clusterNo, uint32_t *bytes);
-void fat_parse_dir_entry(fat_dir_t *fat_dir);
-fat_bpb_t fat_get_bpb();
-bool fat_valid_cluster(uint16_t cluster);
-uint32_t fat_free_clusters();
 uint32_t fat_max_file_size();
-int fat_write_file_at(char *path, uint8_t *buffer, uint32_t offset, uint32_t size, int task);
-int fat_resize_file(char *path, uint32_t size);
-bool fat_new_dir(char *path);
-bool fat_new_file(char *path);
+
+void fat_to_fs_filename(fat_dir_t *item, char out[FS_MAX_FILENAME]);
+fat_dir_t *fat_read_dir(uint16_t clusterNo, uint32_t *bytes);
+bool fat_parse_path(char *path, bool isFile, fat_dir_t *dir);
+bool fat_parse_path_rel(int startCluster, char *path, bool isFile, int *out_parentCluster, fat_dir_t *out_dir);
+uint8_t *fat_read_file(uint16_t clusterNo, uint32_t size);
+int fat_write_file_at(int parentCluster, char *filename, uint8_t *buffer, uint32_t offset, uint32_t size, int task);
+int fat_resize_file(int parentCluster, char *filename, uint32_t size);
+bool fat_new_dir(int parentCluster, char *filename);
+bool fat_new_file(int parentCluster, char *filename, fat_dir_t *out_dir);
 int fat_read_file_user(uint16_t clusterNo, uint8_t *buffer, uint32_t offset, uint32_t size, int task);
-bool fat_rename(char *path, char *filename);
-bool fat_delete_file(char *path);
-bool fat_delete_dir(char *path);
+bool fat_rename(int parentCluster, char *filename, char *newname);
+bool fat_delete_entry(int parentCluster, fat_dir_t entry, char *filename, bool is_dir);
+bool fat_find_dir_name(int parentCluster, int cluster, char name[FS_MAX_FILENAME]);
+bool fat_find_in_dir(uint16_t clusterNo, char *filename, fat_dir_t *out_dir);
 
 #endif
