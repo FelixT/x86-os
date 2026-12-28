@@ -1,6 +1,6 @@
 #include "fpu.h"
 #include "cpu.h"
-#include "windowmgr.h"
+#include "debug.h"
 #include "memory.h"
 
 static bool enabled = false;

@@ -1,6 +1,6 @@
 #include "timer.h"
 #include "msg.h"
-#include "windowmgr.h"
+#include "debug.h"
 
 // runs on event thread
 static void timer_callback(void *msg) {

@@ -1,5 +1,5 @@
 #include "dma.h"
-#include "windowmgr.h"
+#include "debug.h"
 
 // dma - implement as a wrapper around kobjs
 

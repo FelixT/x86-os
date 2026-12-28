@@ -464,8 +464,6 @@ static char **copy_args(int argc, char **args) {
    return copied_args;
 }
 
-#define API_LAUNCH_MAX_ARGS 32
-#define API_LAUNCH_MAX_HANDLES 32
 void api_launch_task(registers_t *regs) {
    // IN: ebx = api_launch_info_t launch info
    // OUT: ebx = pid (-1 for failure)
@@ -530,9 +528,16 @@ void api_launch_task(registers_t *regs) {
       if(copied_handles) kfree(copied_handles);
       return;
    }
+   if(elf_size < (int)sizeof(elf_header_t)) {
+      debug_printf("api_launch_task: invalid file\n");
+      free_launch_args(copied_args, info->argc);
+      if(copied_handles) kfree(copied_handles);
+      kfree(elf_content);
+      return;
+   }
 
    // set up the new task without switching context
-   int new_task = process_spawn_elf(elf_content, elf_size, info->argc, copied_args, info->handle_count, copied_handles, parenttask->process, info->flags, true, false);
+   int new_task = process_spawn_elf(elf_content, elf_size, info->argc, copied_args, info->handle_count, copied_handles, info->root, parenttask->process, info->flags, true, false);
    kfree(elf_content);
    free_launch_args(copied_args, info->argc);
    if(new_task < 0) {
@@ -723,11 +728,13 @@ static kobj_inst_t *api_get_file_inst(kobj_handle_t h, uint32_t any_of, kobj_han
 void api_open(registers_t *regs) {
    // IN: ebx - dir handle (path is relative to this)
    // IN: ecx - rel path
-   // IN: edx - flags (see fs.h)
+   // IN: edx - rights
+   // IN: esi - flags
    // OUT: ebx - int fd
    handle_t dir = regs->ebx;
    char *usr_path = (char*)regs->ecx;
-   int flags = (int)regs->edx;
+   uint32_t rights = regs->edx;
+   uint32_t flags = regs->esi;
    if(api_validate_str(usr_path, MAX_PATH) < 0) {
       debug_printf("api_open: couldn't parse filename\n");
       regs->ebx = -1;
@@ -736,7 +743,7 @@ void api_open(registers_t *regs) {
    char path[MAX_PATH];
    strcpy(path, usr_path);
 
-   kobj_handle_t file = fs_open(get_current_process(), dir, path, flags);
+   kobj_handle_t file = fs_open(get_current_process(), dir, path, rights, flags);
    if(file < 0) {
       if(flags & FS_FLAG_CREATE)
          debug_printf("api_open: could not create new file '%s'\n", path);
@@ -1654,7 +1661,6 @@ void api_control_handle(registers_t *regs) {
    process_t *process = get_current_task_state()->process;
    kobj_ref_t *ref = process_get_kobj(process, h);
    if(!ref) return;
-   if(!(ref->rights & KOBJ_RIGHT_CONTROL)) return;
    kobj_inst_t *inst = ref->inst;
    if(!inst->obj->control_func) return;
    uint32_t out = 0;

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "window_t.h"
 #include "kobj.h"
+#include "lib/api/fs.h"
 
 typedef struct fs_file_data_t {
     uint32_t file_size;
@@ -65,12 +66,6 @@ typedef struct fs_dir_nav_t {
 #define SEEK_CUR 1
 #define SEEK_END 2
 
-#define FS_FLAG_WRITEONLY 1
-#define FS_FLAG_READONLY 2
-#define FS_FLAG_TRUNCATE 4
-#define FS_FLAG_APPEND 8
-#define FS_FLAG_CREATE 16
-
 // returns
 #define FS_EOF 0
 #define FS_ERROR -1
@@ -80,7 +75,7 @@ typedef struct fs_dir_nav_t {
 uint8_t *fs_read_file_kernel(char *path, int *size);
 uint8_t *fs_read_handle_kernel(process_t *process, handle_t file_h, int *fsize, char *name_out, char *path_out);
 
-kobj_handle_t fs_open(process_t *process, kobj_handle_t dir, char *path, int flags);
+kobj_handle_t fs_open(process_t *process, kobj_handle_t dir, char *path, uint32_t rights, uint32_t flags);
 void fs_free(kobj_inst_t *inst);
 void fs_close(fs_file_t *file);
 bool fs_exists(char *path);

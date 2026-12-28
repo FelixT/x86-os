@@ -62,7 +62,7 @@ void _start(int argc, char **args) {
 
    char *new_args[1] = {"child"};
    handle_t prog_h;
-   int t = launch_task("/sys/prog7.elf", 1, new_args, true, true, &prog_h);
+   int t = launch_task("/sys/prog7.elf", 1, new_args, -1, true, true, &prog_h);
 
    set_window_title("Prog7");
    create_thread(&thread);

@@ -38,7 +38,7 @@ void term_cmd_default(char *command) {
 }
 
 void term_cmd_help() {
-   // todo: mouse, tasks, prog1, prog2, files, viewbmp, test, desktop, mem, bg, bgimg, padding, redrawall, windowbg, windowtxt
+   // todo: mouse, tasks, prog1, prog2, files, viewbmp, test, desktop, mem, padding, redrawall
    write_str("\n");
    printf(" CLEAR, EXIT, ECHO <str>\n");
    printf(" LAUNCH<W> path, TASKS\n");
@@ -50,7 +50,8 @@ void term_cmd_help() {
    printf(" CAT path, TOUCH path\n");
    printf(" MKDIR path, RENAME path newname\n");
    printf(" DMPMEM addr <bytes>\n");
-   printf(" FONT path, RGBHEX r g b\n\n");
+   printf(" FONT path, RGBHEX r g b\n");
+   printf(" BG colour, BGIMG path\n\n");
 }
 
 void term_cmd_clear() {
@@ -74,7 +75,7 @@ void term_cmd_files(char *arg) {
    char **launch_args = malloc(sizeof(char*)*launch_argc);
    launch_args[0] = exe_path;
    launch_args[1] = path_arg;
-   launch_task(exe_path, launch_argc, launch_args, false, false, NULL);
+   launch_task(exe_path, launch_argc, launch_args, -1, false, false, NULL);
    free(launch_args);
 }
 
@@ -113,7 +114,7 @@ void term_cmd_font(char *arg) {
 void term_cmd_viewbmp(char *arg) {
    char **args = (char**)malloc(sizeof(char*) * 1);
    args[0] = arg;
-   launch_task("/sys/bmpview.elf", 1, args, false, false, NULL);
+   launch_task("/sys/bmpview.elf", 1, args, -1, false, false, NULL);
    free(args);
 }
 
@@ -207,7 +208,7 @@ void term_cmd_launch(char *arg, bool copy) {
       strcpy(arglist[argc], fullpath);
       argc++;
       term_get_args(args, arglist, &argc);
-      launch_task(fullpath, argc, arglist, copy, false, NULL);
+      launch_task(fullpath, argc, arglist, -1, copy, false, NULL);
       for(int i = 0; i < argc; i++)
          free(arglist[i]);
       free(arglist);
@@ -216,7 +217,7 @@ void term_cmd_launch(char *arg, bool copy) {
       char **arglist = (char**)malloc(sizeof(char*) * 1);
       arglist[0] = (char*)malloc(strlen(fullpath) + 1);
       strcpy(arglist[0], fullpath);
-      launch_task(fullpath, 1, arglist, copy, false, NULL);
+      launch_task(fullpath, 1, arglist, -1, copy, false, NULL);
       free(arglist[0]);
       free(arglist);
    }
@@ -232,7 +233,7 @@ void term_cmd_text(char *arg) {
       strcpy(path_arg, arg);
    args[0] = exe_path;
    args[1] = path_arg;
-   launch_task(exe_path, 2, args, false, false, NULL);
+   launch_task(exe_path, 2, args, -1, false, false, NULL);
    free(args);
 }
 
@@ -341,7 +342,7 @@ void term_cmd_touch(char *arg) {
 
    get_abs_path(path, arg);
 
-   int fd = open(path, FS_FLAG_CREATE);
+   int fd = open(path, FS_RIGHTS_W, FS_FLAG_CREATE);
    if(fd < 0) {
       printf("Failed to create file '%s'\n", path);
    } else {
@@ -436,7 +437,7 @@ void term_cmd_rename(char *arg) {
 
    char fullpath[256];
    get_abs_path(fullpath, path);
-   handle_t f = open(fullpath, 0);
+   handle_t f = open(fullpath, FS_RIGHTS_W, 0);
    if(f < 0) {
       printf("Renaming %s failed: not found\n", fullpath);
       return;
@@ -473,6 +474,26 @@ void term_cmd_tasks() {
 
 void term_cmd_exit() {
    exit(0);
+}
+
+void term_cmd_bg(char *arg) {
+   if(!escalate()) {
+      printf("Changing settings requires privilege\n");
+      return;
+   }
+   uint16_t colour = (uint16_t)strtoint(arg);
+   set_setting(SETTING_BGCOLOUR, colour);
+}
+
+void term_cmd_bgimg(char *arg) {
+   if(!escalate()) {
+      printf("Changing settings requires privilege\n");
+      return;
+   }
+   char path[MAX_PATH];
+   get_abs_path(path, arg);
+   if(!set_setting(SETTING_DESKTOP_BGIMG_PATH, (uint32_t)path))
+      printf("Couldn't set bgimg to %s\n", path);
 }
 
 void term_pipe(char *arg1, char *arg2) {
@@ -512,14 +533,15 @@ void term_pipe(char *arg1, char *arg2) {
    uint32_t flags = LAUNCH_NO_WINDOW|LAUNCH_PAUSED|LAUNCH_HANDLE|LAUNCH_INHERIT_CWD;
 
    // launch task 1
-   handle_t file1_h = open(path1, FS_FLAG_READONLY);
+   handle_t file1_h = open(path1, FS_RIGHTS_R, 0);
    if(file1_h < 0) {
       printf("Failed to launch %s\n", path1);
       close(fds[0]);
       close(fds[1]);
       return;
    }
-   api_launch_info_t info1 = {.h = file1_h, .argc = argc1, .args = args1, .flags = flags, .handle_count = 0, .stdio_handles = {STDIO_INHERIT, fds[1], STDIO_INHERIT}};
+   msg_handle_t root_msg = {.handle = -1};
+   api_launch_info_t info1 = {.h = file1_h, .argc = argc1, .args = args1, .flags = flags, .handle_count = 0, .stdio_handles = {STDIO_INHERIT, fds[1], STDIO_INHERIT}, .root = root_msg};
    handle_t prog1_h;
    int prog1_id = launch_task_obj(info1, &prog1_h);
    close(file1_h);
@@ -532,7 +554,7 @@ void term_pipe(char *arg1, char *arg2) {
    close(fds[1]); // parent no longer needs write end, child has its own copy
 
    // launch task 2
-   handle_t file2_h = open(path2, FS_FLAG_READONLY);
+   handle_t file2_h = open(path2, FS_RIGHTS_R, 0);
    if(file2_h < 0) {
       printf("Failed to launch %s\n", path2);
       close(fds[0]);
@@ -540,7 +562,7 @@ void term_pipe(char *arg1, char *arg2) {
       hrelease(prog1_h);
       return;
    }
-   api_launch_info_t info2 = {.h = file2_h, .argc = argc2, .args = args2, .flags = flags, .handle_count = 0, .stdio_handles = {fds[0], STDIO_INHERIT, STDIO_INHERIT}};
+   api_launch_info_t info2 = {.h = file2_h, .argc = argc2, .args = args2, .flags = flags, .handle_count = 0, .stdio_handles = {fds[0], STDIO_INHERIT, STDIO_INHERIT}, .root = root_msg};
    handle_t prog2_h;
    int prog2_id = launch_task_obj(info2, &prog2_h);
    close(file2_h);
@@ -624,6 +646,10 @@ void checkcmd(char *buffer) {
       term_cmd_exit();
    else if(strequ(command, "ECHO"))
       term_cmd_echo(arg);
+   else if(strequ(command, "BG"))
+      term_cmd_bg(arg);
+   else if(strequ(command, "BGIMG"))
+      term_cmd_bgimg(arg);
    else
       term_cmd_default(command);
 

@@ -3,7 +3,7 @@
 
 #include "elf.h"
 #include "paging.h"
-#include "windowmgr.h"
+#include "debug.h"
 #include "memory.h"
 #include "tasks.h"
 #include "memory.h"
@@ -26,6 +26,11 @@ static int elf_load(uint8_t *prog, uint32_t size) {
    }
    if(elf_header->prog_header_entry_count == 0) {
       debug_printf("\nELF has 0 entry headers\n");
+      return -1;
+   }
+   uint32_t headers_size = elf_header->prog_header_entry_count * sizeof(elf_prog_header_t);
+   if(elf_header->prog_header > size || headers_size > size - elf_header->prog_header) {
+      debug_printf("Invalid ELF size\n");
       return -1;
    }
    if(memcmp(elf_header->magic, "\x7F""ELF", 4) != 0) {

@@ -50,24 +50,23 @@ FILE *fopen(const char *filename, const char *mode) {
     file->buffer = NULL; // lazy allocated on first write
 
     if(strncmp((char*)filename, "/dev/", 5) == 0) {
-        file->fd = open((char*)filename, mode_r ? FS_FLAG_READONLY : FS_FLAG_WRITEONLY);
+        file->fd = open((char*)filename, mode_r ? FS_RIGHTS_R : FS_RIGHTS_W, 0);
         if(file->fd == -1) return NULL;
         file->is_stream = 1;
         file->is_open = 1;
         return file;
     }
 
-    int flag = 0;
-    if(!mode_plus)
-        flag |= mode_r ? FS_FLAG_READONLY : FS_FLAG_WRITEONLY; // "r" / "w" / "a"
+    uint32_t rights = mode_plus ? FS_RIGHTS_RW : (mode_r ? FS_RIGHTS_R : FS_RIGHTS_W);
+    uint32_t flags = 0;
     if(mode_w || mode_a)
-        flag |= FS_FLAG_CREATE;
+        flags |= FS_FLAG_CREATE;
     if(mode_a)
-        flag |= FS_FLAG_APPEND; // writes always go to eof
+        flags |= FS_FLAG_APPEND; // writes always go to eof
     if(mode_w)
-        flag |= FS_FLAG_TRUNCATE; // "w"/"w+": existing contents are dropped on open
+        flags |= FS_FLAG_TRUNCATE; // "w"/"w+": existing contents are dropped on open
 
-    file->fd = open((char*)filename, flag);
+    file->fd = open((char*)filename, rights, flags);
     if(file->fd == -1) {
         debug_println("fopen failed");
         return NULL;

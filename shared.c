@@ -1,6 +1,5 @@
 #include "shared.h"
 #include "memory.h"
-#include "windowmgr.h"
 
 bool shared_map(kobj_inst_t *inst, int index, kobj_mapping_t *mapping) {
    if(index != 0) return false;

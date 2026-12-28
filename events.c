@@ -1,6 +1,6 @@
 #include "memory.h"
 #include "events.h"
-#include "windowmgr.h"
+#include "debug.h"
 #include "tasks.h"
 
 bool events_active = false;

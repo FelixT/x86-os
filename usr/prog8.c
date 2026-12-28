@@ -5,21 +5,17 @@
 
 // ipc shared memory test program
 
-void _start(int argc, char **args) {
+void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t root) {
+   (void)handle_count;
+   (void)handles;
    wm_override(WM_DRAW, NULL, -1);
 
    // child/client
    if(argc > 0 && strequ(args[0], "child")) {
       printf("child task\n");
 
-      handle_t img_dir = open("/bmp/", 0);
-      if(img_dir < 0) {
-         printf("opening img dir failed\n");
-         exit(1);
-      }
-
       // create shared memory
-      handle_t img1_file = openat(img_dir, "bg2.bmp", FS_FLAG_READONLY);
+      handle_t img1_file = openat(root, "bg2.bmp", FS_RIGHTS_R, 0);
       if(img1_file < 0) {
          printf("opening img1 failed\n");
          exit(1);
@@ -47,7 +43,7 @@ void _start(int argc, char **args) {
       bmp_draw(img1, 0, 0, 1, false);
       redraw();
 
-      handle_t img2_file = openat(img_dir, "bg16.bmp", FS_FLAG_READONLY);
+      handle_t img2_file = openat(root, "bg16.bmp", FS_RIGHTS_R, 0);
       if(img2_file < 0) {
          printf("opening img2 failed");
          exit(1);
@@ -59,7 +55,7 @@ void _start(int argc, char **args) {
          exit(1);
       }
       close(img2_file);
-      close(img_dir);
+      close(root);
 
       handle_t conn_h;
       int r = port_connect("/prog8", &conn_h);
@@ -113,6 +109,12 @@ void _start(int argc, char **args) {
    }
 
    // parent/server
+   handle_t img_dir = open("/bmp/", FS_RIGHTS_R, 0);
+   if(img_dir < 0) {
+      printf("opening img dir failed\n");
+      exit(1);
+   }
+
    handle_t port_h;
    int r = create_port("/prog8", false, &port_h);
    if(r < 0)
@@ -123,11 +125,13 @@ void _start(int argc, char **args) {
    char *cargs[1] = { "child" };
    uint32_t flags = LAUNCH_PAUSED|LAUNCH_HANDLE;
    handle_t h;
-   handle_t file_h = open(cpath, FS_FLAG_READONLY);
+   handle_t file_h = open(cpath, FS_RIGHTS_R, 0);
    if(file_h < 0)
       exit(1);
-   api_launch_info_t info = {.h = file_h, .argc = 1, .args = cargs, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT};
+   msg_handle_t root_msg = {.handle = img_dir, .rights = FS_RIGHTS_R};
+   api_launch_info_t info = {.h = file_h, .argc = 1, .args = cargs, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT, .root = root_msg};
    int task = launch_task_obj(info, &h);
+   close(img_dir);
    close(file_h);
    unpause_task(task, h);
    hrelease(h);

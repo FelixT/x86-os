@@ -5,7 +5,7 @@
 
 #include "fat.h"
 #include "lib/string.h"
-#include "windowmgr.h"
+#include "debug.h"
 #include "events.h"
 #include "hd.h"
 
@@ -16,7 +16,7 @@ uint32_t baseAddr = 512000;
 fat_bpb_t *fat_bpb = NULL;
 uint8_t *fat_table = NULL; // cache
 uint8_t *root_dir = NULL; // cache
-bool *dirty_clusters = NULL; // clusterNo->bool map of which fat table entries are dirty
+bool *dirty_sectors = NULL; // sector->bool map of fat table
 fat_ebr_t *fat_ebr;
 uint32_t noSectors;
 uint32_t noClusters;
@@ -121,8 +121,8 @@ bool fat_setup() {
    uint8_t *fat_table_buffer = hd_reada(fatTableAddr, newTableSize, 0);
    if(!fat_table_buffer)
       return false;
-   bool *dirty_clusters_new = kmalloc(sizeof(bool) * newTableSize/sizeof(uint16_t));
-   if(!dirty_clusters_new) {
+   bool *dirty_sectors_new = kmalloc(sizeof(bool) * newTableSize/ATA_SECTOR_SIZE);
+   if(!dirty_sectors_new) {
       kfree(fat_table_buffer);
       return false;
    }
@@ -130,22 +130,22 @@ bool fat_setup() {
    uint8_t *root_dir_buffer = hd_reada(rootDirAddr, sizeof(fat_dir_t) * fat_bpb->noRootEntries, 0);
    if(!root_dir_buffer) {
       kfree(fat_table_buffer);
-      kfree(dirty_clusters_new);
+      kfree(dirty_sectors_new);
       return false;
    }
 
-   for(int i = 0; i < (int)(newTableSize/sizeof(uint16_t)); i++)
-      dirty_clusters_new[i] = false;
+   for(int i = 0; i < (int)(newTableSize/ATA_SECTOR_SIZE); i++)
+      dirty_sectors_new[i] = false;
    if(fat_table)
       kfree(fat_table);
    if(root_dir)
       kfree(root_dir);
-   if(dirty_clusters)
-      kfree(dirty_clusters);
+   if(dirty_sectors)
+      kfree(dirty_sectors);
    fat_table = fat_table_buffer;
    root_dir = root_dir_buffer;
    tableSize = newTableSize;
-   dirty_clusters = dirty_clusters_new;
+   dirty_sectors = dirty_sectors_new;
    return true;
 }
 
@@ -163,7 +163,8 @@ static bool fat_valid_cluster(uint16_t cluster) {
 
 bool fat_table_update_cluster(uint32_t clusterNo, uint16_t value) {
    if(clusterNo >= noClusters || clusterNo >= tableSize/sizeof(uint16_t)) return false;
-   dirty_clusters[clusterNo] = true;
+   uint32_t sector = clusterNo*sizeof(uint16_t)/ATA_SECTOR_SIZE;
+   dirty_sectors[sector] = true;
    ((uint16_t*)fat_table)[clusterNo] = value;
    return true;
 }
@@ -181,41 +182,24 @@ static bool fat_table_flush_write(uint32_t firstSector, uint32_t count) {
    return ok;
 }
 
-bool fat_table_flush_cache(uint32_t start, uint32_t end) {
-   uint32_t entries = tableSize / sizeof(uint16_t);
-   if(start >= entries) return true;
-   if(end >= entries) end = entries - 1;
-
-   uint32_t perSector = ATA_SECTOR_SIZE / sizeof(uint16_t);
-   uint32_t runStart = 0; // coalesce continuous sectors
-   uint32_t runLen = 0;
+bool fat_table_flush() {
+   uint32_t sectors = tableSize / ATA_SECTOR_SIZE;
    bool ok = true;
+   uint32_t s = 0;
+   while(s < sectors) {
+      if(!dirty_sectors[s]) { s++; continue; }
 
-   for(uint32_t sector = start/perSector; sector <= end/perSector; sector++) {
-      bool sectorDirty = false;
-      uint32_t to = (sector + 1) * perSector;
-      if(to > entries) to = entries;
-      for(uint32_t c = sector * perSector; c < to; c++) {
-         if(dirty_clusters[c]) {
-            sectorDirty = true;
-            dirty_clusters[c] = false;
-         }
-      }
+      uint32_t start = s;
+      while(s < sectors && dirty_sectors[s])
+         dirty_sectors[s++] = false;
 
-      if(sectorDirty) {
-         if(runLen == 0) runStart = sector;
-         runLen++;
-      } else if(runLen > 0) {
-         ok &= fat_table_flush_write(runStart, runLen);
-         runLen = 0;
+      if(!fat_table_flush_write(start, s - start)) {
+         for(uint32_t i = start; i < s; i++)
+            dirty_sectors[i] = true;
+         ok = false;
       }
    }
-   if(runLen > 0) ok &= fat_table_flush_write(runStart, runLen);
    return ok;
-}
-
-bool fat_table_flush_cache_all() {
-   return fat_table_flush_cache(0, tableSize/sizeof(uint16_t)-1);
 }
 
 // number of unallocated clusters in the cached table
@@ -423,19 +407,15 @@ int fat_shrink_cluster_chain(uint16_t startCluster, uint32_t oldSize, uint32_t n
 
    // free remaining clusters in chain
    int freed = 0;
-   uint32_t min = cur;
-   uint32_t max = cur;
    while(fat_valid_cluster(toFree)) {
       uint16_t next = ((uint16_t*)fat_table)[toFree];
       if(!fat_table_update_cluster(toFree, 0)) // mark as free
          ok = false;
-      if(toFree < min) min = toFree;
-      if(toFree > max) max = toFree;
       toFree = next;
       freed++;
    }
 
-   if(!fat_table_flush_cache(min, max))
+   if(!fat_table_flush())
       ok = false;
 
    if(!ok) {
@@ -522,8 +502,6 @@ int fat_extend_cluster_chain(uint16_t startCluster, uint32_t oldSize, uint32_t n
    memset(zeros, 0, bytesPerCluster);
 
    uint16_t searchFrom = 2; // clusters below this are known to be taken
-   int min = lastCluster;
-   int max = lastCluster;
    for(uint32_t i = oldClusters; i < newClusters; i++) {
       uint16_t freeCluster = searchFrom;
       while(freeCluster < noClusters && ((uint16_t*)fat_table)[freeCluster] != 0)
@@ -536,9 +514,6 @@ int fat_extend_cluster_chain(uint16_t startCluster, uint32_t oldSize, uint32_t n
       }
       searchFrom = freeCluster + 1;
 
-      if(freeCluster < min) min = freeCluster;
-      if(freeCluster > max) max = freeCluster;
-      
       // zero new cluster data
       uint32_t clusterFirstSector = ((freeCluster - 2) * fat_bpb->sectorsPerCluster) + firstDataSector;
       uint32_t clusterAddr = baseAddr + clusterFirstSector * fat_bpb->bytesPerSector;
@@ -559,11 +534,11 @@ int fat_extend_cluster_chain(uint16_t startCluster, uint32_t oldSize, uint32_t n
       prev = freeCluster;
       allocated++;
    }
-   if(!fat_table_flush_cache(min, max)) {
+   if(!fat_table_flush()) {
       debug_printf("FAT error: failed flushing table for chain from cluster %u\n", startCluster);
       kfree(zeros);
       fat_unwind_chain(lastCluster, origTail);
-      fat_table_flush_cache(min, max); // part of the chain may have reached disk, best effort
+      fat_table_flush(); // part of the chain may have reached disk, best effort
       return -1;
    }
    kfree(zeros);
@@ -616,18 +591,19 @@ bool fat_new_file(int parentCluster, char *filename, fat_dir_t *out_dir) {
          freeEntry = i; // found a free entry
          break;
       }
+      if(fat_dir->filename[0] == 0xE5)
+         freeEntry = i; // deleted entry
    }
 
    bool found = freeEntry >= 0;
    if(found) {
-      if(!fat_dir_write_entry(dirBuf, dirAddr, freeEntry, &filedir)) {
+      if(!fat_table_update_cluster(freeCluster, 0xFFFF) // mark as end of chain
+      || !fat_table_flush())
+         found = false;
+
+      if(found && !fat_dir_write_entry(dirBuf, dirAddr, freeEntry, &filedir)) {
          debug_printf("fat_new_file: Error writing directory entry for '%s' in dir cluster %u\n", filename, parentCluster);
          found = false;
-      } else {
-         // claim the cluster and get it onto disk before reporting success
-         if(!fat_table_update_cluster(freeCluster, 0xFFFF) // mark as end of chain
-         || !fat_table_flush_cache(freeCluster, freeCluster))
-            found = false;
       }
    } else {
       debug_printf("fat_new_file: No free entries found in dir cluster %u\n", parentCluster);
@@ -636,7 +612,7 @@ bool fat_new_file(int parentCluster, char *filename, fat_dir_t *out_dir) {
    if(!found && ((uint16_t*)fat_table)[freeCluster] != 0) {
       // release the reserved cluster, it may already have reached disk
       fat_table_update_cluster(freeCluster, 0);
-      fat_table_flush_cache(freeCluster, freeCluster); // best effort
+      fat_table_flush(); // best effort
    }
 
    fat_dir_release(dirBuf);
@@ -869,27 +845,29 @@ bool fat_new_dir(int parentCluster, char *filename) {
          fat_dir_t *fat_dir = (fat_dir_t*)(dirBuf + i * sizeof(fat_dir_t));
          if(memcmp((char*)fat_dir->filename, (char*)dir.filename, 11) == 0) {
             debug_printf("Error: dir already exists\n");
+            freeEntry = -1;
             break;
          }
-
          if(fat_dir->filename[0] == '\0') {
             freeEntry = i; // found a free entry
             break;
          }
+         if(fat_dir->filename[0] == 0xE5)
+            freeEntry = i; // deleted entry
       }
 
       if(freeEntry >= 0) {
-         if(fat_dir_write_entry(dirBuf, dirAddr, freeEntry, &dir)
-         && fat_table_flush_cache(freeCluster, freeCluster)) {
+         if(fat_table_flush()
+         && fat_dir_write_entry(dirBuf, dirAddr, freeEntry, &dir)) {
             success = true;
          }
       }
    }
 
    if(!success) {
-      // return cluster - the claim may already have reached disk
+      // return cluster - claim may already have reached disk
       fat_table_update_cluster(freeCluster, 0);
-      fat_table_flush_cache(freeCluster, freeCluster); // best effort
+      fat_table_flush(); // best effort
    }
 
    fat_dir_release(dirBuf);
@@ -1131,6 +1109,9 @@ bool fat_parse_path_rel(int startCluster, char *path, bool isFile, int *out_pare
       if(strlen(pathElement) == 0)
          continue;
 
+      if(curDir && curDir->firstClusterNo == startCluster && strequ(pathElement, ".."))
+         return false; // can't escape from starting cluster
+
       if(!fat_follow_path_chain(clusterNo, pathElement, curDir, &readDir))
          return false; // not found
 
@@ -1157,6 +1138,9 @@ bool fat_parse_path_rel(int startCluster, char *path, bool isFile, int *out_pare
       return true;
    }
    
+   if(curDir && curDir->firstClusterNo == startCluster && strequ(pathRemaining, ".."))
+      return false; // can't escape from starting cluster
+
    if(!fat_follow_path_chain(clusterNo, pathRemaining, curDir, &readDir))
       return false;
 
@@ -1173,17 +1157,13 @@ static bool fat_free_cluster_chain(uint32_t firstCluster) {
    bool ok = true;
    uint16_t head = firstCluster;
    uint16_t cur = head;
-   uint32_t min = cur;
-   uint32_t max = cur;
    while(fat_valid_cluster(cur)) {
       uint16_t next = ((uint16_t*)fat_table)[cur];
       if(!fat_table_update_cluster(cur, 0))
          ok = false;
-      if(cur < min) min = cur;
-      if(cur > max) max = cur;
       cur = next;
    }
-   if(!fat_table_flush_cache(min, max))
+   if(!fat_table_flush())
       ok = false;
    if(ok) return true;
    debug_printf("FAT error: failed freeing chain from cluster %u\n", head);

@@ -7,6 +7,7 @@
 #include "registers_t.h"
 #include "tasks.h"
 #include "lib/api.h"
+#include "debug.h"
 
 #define WM_SETTING_STR_LEN 256
 typedef struct windowmgr_settings_t {
@@ -80,9 +81,6 @@ int getSelectedWindowIndex();
 void setSelectedWindowIndex(int index);
 int getWindowCount();
 void windowmgr_init();
-void debug_writestr(char *str);
-void debug_writehex(uint32_t num);
-void debug_printf(char *format, ...);
 gui_window_t *getWindow(int index);
 gui_window_t *get_window_checked(int index, uint32_t uid);
 gui_window_t *getSelectedWindow();

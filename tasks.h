@@ -185,7 +185,7 @@ void switch_task(registers_t *regs, bool resume);
 bool switch_to_task(int index, registers_t *regs);
 void switch_from_user(registers_t *regs, int index);
 int tasks_launch_elf(char *path, int argc, char **args, bool focus, bool minimised);
-int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, msg_handle_t *handles, process_t *parent, uint32_t flags, bool focus, bool minimised);
+int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, msg_handle_t *handles, msg_handle_t root, process_t *parent, uint32_t flags, bool focus, bool minimised);
 void task_abort_setup(int index);
 uint32_t get_task_event_counter();
 

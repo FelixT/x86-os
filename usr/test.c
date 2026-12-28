@@ -182,7 +182,7 @@ int test_dma(void) {
 
 void _start() {
 
-   int tmpfd = open("/tmp", FS_FLAG_READONLY);
+   int tmpfd = open("/tmp", FS_RIGHTS_R, 0);
    if(tmpfd < 0) {
       if(!mkdir("/tmp")) {
          printf("Couldn't create /tmp dir\n");

@@ -1,8 +1,7 @@
 #include "paging.h"
-#include "window.h"
 
 #include "gui.h"
-#include "windowmgr.h"
+#include "debug.h"
 #include "memory.h"
 #include "cpu.h"
 #include "vmem.h"

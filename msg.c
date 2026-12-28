@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "lib/maths.h"
-#include "windowmgr.h" // for debug
+#include "debug.h"
 
 #include "fs.h"
 #include "api.h"

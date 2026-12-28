@@ -53,10 +53,11 @@ kobj_ref_t *fs_get_ref(process_t *process, handle_t h, uint32_t rights) {
 }
 
 // get nav from handle
-static bool fs_get_dir_nav(process_t *process, handle_t h, uint32_t rights, fs_dir_nav_t *nav) {
+static bool fs_get_dir_nav(process_t *process, handle_t h, uint32_t rights, fs_dir_nav_t *nav, uint32_t *dir_rights) {
    // (currently) handle -1 means root
    if(h == -1) {
       nav->first_cluster = 0;
+      if(dir_rights) *dir_rights = KOBJ_RIGHT_SAME;
       return true;
    }
 
@@ -65,6 +66,7 @@ static bool fs_get_dir_nav(process_t *process, handle_t h, uint32_t rights, fs_d
    fs_file_t *file = ref->inst->data;
    if(file->type != FS_TYPE_DIR) return false;
    nav->first_cluster = file->data->first_cluster;
+   if(dir_rights) *dir_rights = ref->rights;
    return true;
 }
 
@@ -121,7 +123,7 @@ static bool fs_find_file_path(fs_file_t *file, char filepath[MAX_PATH]) {
 
       // find parent
       fat_dir_t up;
-      if(!fat_parse_path_rel(curCluster, "..", true, NULL, &up)) return false;
+      if(!fat_find_in_dir(curCluster, "..", &up)) return false;
       if(!fat_find_dir_name(up.firstClusterNo, curCluster, filename)) return false;
       curCluster = up.firstClusterNo;
       if(snprintf(filepath, MAX_PATH, "/%s%s", filename, tmp) >= MAX_PATH - 1)
@@ -160,7 +162,7 @@ uint8_t *fs_read_handle_kernel(process_t *process, handle_t file_h, int *fsize, 
    return content;
 }
 
-static fs_file_t *fs_file_alloc(char *path, int flags) {
+static fs_file_t *fs_file_alloc(char *path, uint32_t flags) {
    char filename[MAX_PATH];
    if(!strsplit_last(NULL, filename, path, '/'))
       strcpy(filename, path);
@@ -169,12 +171,12 @@ static fs_file_t *fs_file_alloc(char *path, int flags) {
 
    fs_file_t *file = (fs_file_t*)kmalloc(sizeof(fs_file_t));
    if(!file) return NULL;
+   file->flags = flags;
    file->window_index = -1;
    file->active = true;
    file->data = NULL;
    file->pipe = NULL;
    file->current_pos = 0;
-   file->flags = flags;
    strcpy(file->filename, filename);
    strtolower(file->filename);
    file->next = NULL;
@@ -186,9 +188,12 @@ static bool fs_is_term_path(char *path) {
    return strequ(path, "/dev/stdin") || strequ(path, "/dev/stdout") || strequ(path, "/dev/stderr");
 }
 
-static fs_file_t *fs_open_term(process_t *process, char *path) {
-   int flags = strequ(path, "/dev/stdin") ? FS_FLAG_READONLY : FS_FLAG_WRITEONLY;
-   fs_file_t *file = fs_file_alloc(path, flags);
+static fs_file_t *fs_open_term(process_t *process, char *path, uint32_t *rights) {
+   if(strequ(path, "/dev/stdin"))
+      *rights = *rights & ~KOBJ_RIGHT_WRITE;
+   else
+      *rights = *rights & ~KOBJ_RIGHT_READ;
+   fs_file_t *file = fs_file_alloc(path, 0);
    if(!file) return NULL;
    file->type = FS_TYPE_TERM;
    file->window_index = process->window;
@@ -196,7 +201,7 @@ static fs_file_t *fs_open_term(process_t *process, char *path) {
    return file;
 }
 
-static fs_file_t *fs_open_locked(fs_dir_nav_t *parent, char *path, int flags) { 
+static fs_file_t *fs_open_locked(fs_dir_nav_t *parent, char *path, uint32_t flags) {
    // assumes lock already claimed & path is validated
    fs_file_t *file = fs_file_alloc(path, flags);
    if(!file) return NULL;
@@ -230,7 +235,7 @@ static fs_file_t *fs_open_locked(fs_dir_nav_t *parent, char *path, int flags) {
    file->data = data;
 
    // truncate at open
-   if(file->type == FS_TYPE_FILE && (file->flags & FS_FLAG_TRUNCATE) && !(file->flags & FS_FLAG_READONLY) && data->file_size > 0) {
+   if(file->type == FS_TYPE_FILE && (flags & FS_FLAG_TRUNCATE) && data->file_size > 0) {
       if(fat_resize_file(file->data->parent_dir_cluster, file->filename, 0) < 0) {
          debug_printf("FS: failed to truncate %s\n", file->filename);
          kfree(file->data);
@@ -250,38 +255,41 @@ void fs_free(kobj_inst_t *inst) {
 }
 
 // wrap opened file in a handle - closes on failure
-static kobj_handle_t fs_file_handle(process_t *process, fs_file_t *file) {
+static kobj_handle_t fs_file_handle(process_t *process, fs_file_t *file, uint32_t rights) {
    kobj_inst_t *inst = create_kobj_inst(KOBJ_FILE, file);
    if(!inst) {
       fs_close(file);
       return -1;
    }
-   uint32_t rights = KOBJ_RIGHT_SAME; // mask
-   if(file->flags & FS_FLAG_READONLY) rights &= ~KOBJ_RIGHT_WRITE;
-   if(file->flags & FS_FLAG_WRITEONLY) rights &= ~KOBJ_RIGHT_READ;
    kobj_handle_t h = process_acquire_kobj(process, inst, rights);
    if(h < 0) free_kobj_inst(inst); // fs_free closes file
    return h;
 }
 
-kobj_handle_t fs_open(process_t *process, kobj_handle_t parent_dir_h, char *path, int flags) {
+kobj_handle_t fs_open(process_t *process, kobj_handle_t parent_dir_h, char *path, uint32_t rights, uint32_t flags) {
    if(!path || strlen(path) == 0 || strlen(path) > 255)
       return -1;
+   if(!(rights & (KOBJ_RIGHT_READ|KOBJ_RIGHT_WRITE)))
+      return -1; // invalid rights
+   if((flags & FS_FLAG_TRUNCATE) && !(rights & KOBJ_RIGHT_WRITE))
+      return -1; // truncate without write is invalid
 
    // terms handled separately
    if(parent_dir_h == -1 && fs_is_term_path(path)) {
-      fs_file_t *file = fs_open_term(process, path);
+      fs_file_t *file = fs_open_term(process, path, &rights);
       if(!file) return -1;
-      return fs_file_handle(process, file);
+      return fs_file_handle(process, file, rights);
    }
 
    uint32_t needed_rights = KOBJ_RIGHT_READ;
-   if(!(flags & FS_FLAG_READONLY) || (flags & FS_FLAG_CREATE))
+   if((rights & KOBJ_RIGHT_WRITE) || (flags & FS_FLAG_CREATE))
       needed_rights |= KOBJ_RIGHT_WRITE;
 
    fs_dir_nav_t nav;
-   if(!fs_get_dir_nav(process, parent_dir_h, needed_rights, &nav))
+   uint32_t dir_rights;
+   if(!fs_get_dir_nav(process, parent_dir_h, needed_rights, &nav, &dir_rights))
       return -1;
+   rights &= dir_rights;
    kmutex_lock(&fs_mutex);
    fs_file_t *file = fs_open_locked(&nav, path, flags);
    if(file)
@@ -289,7 +297,7 @@ kobj_handle_t fs_open(process_t *process, kobj_handle_t parent_dir_h, char *path
    kmutex_unlock(&fs_mutex);
    if(!file) return -1;
 
-   return fs_file_handle(process, file);
+   return fs_file_handle(process, file, rights);
 }
 
 bool fs_exists(char *path) {
@@ -306,7 +314,7 @@ void fs_close(fs_file_t *file) {
    if(file->data)
       kfree(file->data);
    if(file->pipe) {
-      if(file->flags & FS_FLAG_WRITEONLY)
+      if(file->flags & FS_FLAG_PIPEWRITER)
          file->pipe->writer_count--;
       if(file->pipe->read_waiting_task != -1) {
          task_state_t *task = &gettasks()[file->pipe->read_waiting_task];
@@ -396,7 +404,7 @@ bool fs_mkdir(process_t *process, handle_t parent_dir_h, char *path) {
    }
 
    fs_dir_nav_t nav;
-   if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav))
+   if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav, NULL))
       return false;
 
    debug_printf("FS: creating new dir '%s'\n", path);
@@ -466,10 +474,6 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
    
    if(file->type == FS_TYPE_FILE) {
       // write to file
-      if(file->flags & FS_FLAG_READONLY) {
-         debug_printf("FS: fs_write failed as %s was opened read only\n", file->filename);
-         return FS_ERROR;
-      }
       kmutex_lock(&fs_mutex);
       uint32_t pos = file->current_pos;
       if(file->flags & FS_FLAG_APPEND)
@@ -562,10 +566,6 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
          return FS_ERROR;
       }
 
-      if(file->flags & FS_FLAG_WRITEONLY) {
-         debug_printf("FS: cannot read from write-only file %s\n", file->filename);
-         return FS_ERROR;
-      }
       // note: only one task can read from a windows stdin at a time as these get overwritten
       window->read_buffer = buffer;
       window->read_size = size;
@@ -604,11 +604,6 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
    kmutex_lock(&fs_mutex);
 
    if(file->type == FS_TYPE_FILE) {
-      if(file->flags & FS_FLAG_WRITEONLY) {
-         debug_printf("FS: cannot read from write-only file %s\n", file->filename);
-         kmutex_unlock(&fs_mutex);
-         return FS_ERROR;
-      }
       if(file->current_pos >= file->data->file_size) {
          kmutex_unlock(&fs_mutex);
          return FS_EOF;
@@ -650,10 +645,6 @@ int fs_truncate(fs_file_t *file, int size) {
       debug_printf("FS: invalid truncate size %i\n", size);
       return FS_ERROR;
    }
-   if(file->flags & FS_FLAG_READONLY) {
-      debug_printf("FS: cannot truncate read only file %s\n", file->filename);
-      return FS_ERROR;
-   }
    kmutex_lock(&fs_mutex);
    if(fat_resize_file(file->data->parent_dir_cluster, file->filename, (uint32_t)size) < 0) {
       debug_printf("FS: failed to truncate %s\n", file->filename);
@@ -671,7 +662,7 @@ bool fs_unlink(process_t *process, handle_t parent_dir_h, char *path) {
    if(path == NULL || strlen(path) == 0 || strlen(path) > 255) return false;
 
    fs_dir_nav_t nav;
-   if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav))
+   if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav, NULL))
       return false;
 
    kmutex_lock(&fs_mutex);
@@ -690,7 +681,7 @@ bool fs_rmdir(process_t *process, handle_t parent_dir_h, char *path) {
    if(path == NULL || strlen(path) == 0 || strlen(path) > 255) return false;
 
    fs_dir_nav_t nav;
-   if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav))
+   if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav, NULL))
       return false;
 
    kmutex_lock(&fs_mutex);
@@ -767,7 +758,7 @@ bool fs_create_pipe(process_t *process, kobj_handle_t *read_end, kobj_handle_t *
    pipe->writer_count = 1;
    pipe->ref_count = 2;
 
-   fs_file_t *read_file = fs_file_alloc("", FS_FLAG_READONLY);
+   fs_file_t *read_file = fs_file_alloc("", 0);
    if(!read_file) {
       kfree(pipe);
       return false;
@@ -775,7 +766,7 @@ bool fs_create_pipe(process_t *process, kobj_handle_t *read_end, kobj_handle_t *
    read_file->type = FS_TYPE_PIPE;
    read_file->pipe = pipe;
 
-   fs_file_t *write_file = fs_file_alloc("", FS_FLAG_WRITEONLY);
+   fs_file_t *write_file = fs_file_alloc("", FS_FLAG_PIPEWRITER);
    if(!write_file) {
       kfree(pipe);
       kfree(read_file);
@@ -784,13 +775,13 @@ bool fs_create_pipe(process_t *process, kobj_handle_t *read_end, kobj_handle_t *
    write_file->type = FS_TYPE_PIPE;
    write_file->pipe = pipe;
 
-   kobj_handle_t read_h = fs_file_handle(process, read_file);
+   kobj_handle_t read_h = fs_file_handle(process, read_file, FS_RIGHTS_R);
    if(read_h < 0) {
       fs_close(write_file);
       return false;
    }
 
-   kobj_handle_t write_h = fs_file_handle(process, write_file);
+   kobj_handle_t write_h = fs_file_handle(process, write_file, FS_RIGHTS_W);
    if(write_h < 0) {
       process_release_kobj(process, read_h);
       return false;
@@ -853,9 +844,11 @@ bool fs_control(kobj_ref_t *ref, process_t *process, int operation, uint32_t arg
          *out = file->type;
          return true;
       case FS_CTRL_SIZE:
+         if(!(ref->rights & (KOBJ_RIGHT_READ|KOBJ_RIGHT_WRITE))) return false;
          *out = fs_filesize(file);
          return true;
       case FS_CTRL_SEEK:
+         if(!(ref->rights & (KOBJ_RIGHT_READ|KOBJ_RIGHT_WRITE))) return false;
          fs_seek_t *args = (fs_seek_t *)arg;
          if(!task_validate_mem(process, args, sizeof(fs_seek_t), false))
             return false;

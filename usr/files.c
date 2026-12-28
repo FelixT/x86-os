@@ -357,17 +357,17 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
       if(strequ(extension, "bmp")) {
          char elfpath[] = "/sys/bmpview.elf";
          char *args[] = { elfpath, fullpath };
-         launch_task(elfpath, 2, args, false, false, NULL);
+         launch_task(elfpath, 2, args, -1, false, false, NULL);
       }
 
       if(strequ(extension, "elf")) {
-         launch_task(fullpath, 0, NULL, false, false, NULL);
+         launch_task(fullpath, 0, NULL, -1, false, false, NULL);
       }
 
       if(strequ(extension, "txt") || strequ(extension, "c") || strequ(extension, "lnk")) {
          char elfpath[] = "/sys/text.elf";
          char *args[] = { elfpath, fullpath };
-         launch_task(elfpath, 2, args, false, false, NULL);
+         launch_task(elfpath, 2, args, -1, false, false, NULL);
       }
 
       if(strequ(extension, "fon")) {
@@ -380,7 +380,7 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
       if(strequ(extension, "bsc")) {
          char elfpath[] = "/sys/interp.elf";
          char *args[] = { elfpath, fullpath };
-         launch_task(elfpath, 2, args, false, false, NULL);
+         launch_task(elfpath, 2, args, -1, false, false, NULL);
       }
    }
 
@@ -439,7 +439,7 @@ void add_file_callback(char *filename) {
       char path[512];
       get_abs_path(path, filename);
       debug_println("Creating file %s", path);
-      int fd = open(path, FS_FLAG_CREATE);
+      int fd = open(path, FS_RIGHTS_W, FS_FLAG_CREATE);
       if(fd < 0) {
          char buffer[250];
          sprintf(buffer, "Failed to create file '%s'", path);
@@ -579,7 +579,7 @@ void rename_callback(char *out) {
       strcat(buffer, "/");
    strcat(buffer, entry->filename);
    debug_println("Renaming %s to %s", buffer, out);
-   handle_t f = open(buffer, 0);
+   handle_t f = open(buffer, FS_RIGHTS_W, 0);
    if(f < 0) {
       debug_println("renaming %s failed: not found\n", buffer);
       return;

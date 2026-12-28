@@ -521,14 +521,16 @@ int tasks_launch_elf(char *path, int argc, char **args, bool focus, bool minimis
       gui_writestr("Not found\n", 0);
       return -1;
    }
-   int index = process_spawn_elf(prog, fsize, argc, args, 0, NULL, NULL, 0, focus, minimised);
+   msg_handle_t root = {.handle = -1};
+   int index = process_spawn_elf(prog, fsize, argc, args, 0, NULL, root, NULL, 0, focus, minimised);
    kfree(prog);
    return index;
 }
 
-static bool task_push_args(task_state_t *task, char **args, int argc, handle_t *handles, int handle_c) {
+// void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t root)
+static bool task_push_args(task_state_t *task, char **args, int argc, handle_t *handles, int handle_c, handle_t root) {
    // check total size of args doesn't exceed stack size
-   uint32_t required = sizeof(char*) * (argc+1) + sizeof(handle_t) * handle_c + 5*4 + 2*15;
+   uint32_t required = sizeof(char*) * (argc+1) + sizeof(handle_t) * handle_c + 6*sizeof(uint32_t) + 2*15;
    for(int i = 0; i < argc; i++)
       required += strlen(args[i]) + 1;
    if(task->registers.useresp - required < task->v_stack_start + 0x1000)
@@ -570,6 +572,8 @@ static bool task_push_args(task_state_t *task, char **args, int argc, handle_t *
    memcpy((void*)handles_addr, handles, handles_size);
 
    task->registers.useresp -= 4;
+   ((uint32_t*)task->registers.useresp)[0] = root;
+   task->registers.useresp -= 4;
    ((uint32_t*)task->registers.useresp)[0] = handles_addr;
    task->registers.useresp -= 4;
    ((uint32_t*)task->registers.useresp)[0] = handle_c;
@@ -585,7 +589,7 @@ static bool task_push_args(task_state_t *task, char **args, int argc, handle_t *
 }
 
 // spawn new elf process (caller must enable)
-int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, msg_handle_t *handles, process_t *parent, uint32_t flags, bool focus, bool minimised) {
+int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle_count, msg_handle_t *handles, msg_handle_t root, process_t *parent, uint32_t flags, bool focus, bool minimised) {
    int index = elf_setup(prog, size);
    if(index < 0)
       return -1;
@@ -621,7 +625,18 @@ int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle
       }
    }
 
-   bool pushed_args = task_push_args(task, args, argc, new_handles, handle_count);
+   handle_t new_root = -1;
+   if(root.handle != -1) {
+      new_root = process_copy_kobj(parent, task->process, root.handle, root.rights);
+      if(new_root < 0) {
+         debug_printf("process_spawn_elf: failed to copy root handle\n");
+         task_abort_setup(index);
+         kfree(new_handles);
+         return -1;
+      }
+   }
+
+   bool pushed_args = task_push_args(task, args, argc, new_handles, handle_count, new_root);
    kfree(new_handles);
    if(!pushed_args) {
       debug_printf("process_spawn_elf: pushing args failed: %i args %i handles\n", argc, handle_count);
@@ -1235,8 +1250,8 @@ void task_write_to_window(int task, char *out, bool children) {
       // write to fd/handle 1 (stdout)
       kobj_handle_t fd1 = get_process_stdio(t->process, 1); // opens if not already
       kobj_ref_t *ref = fd1 >= 0 ? process_get_kobj_type(t->process, fd1, KOBJ_FILE) : NULL;
-      if(!ref) {
-         debug_printf("task_write_to_window: no fd1 or main window\n");
+      if(!ref || !(ref->rights & KOBJ_RIGHT_WRITE)) {
+         debug_printf("task_write_to_window: invalid fd 1 / no main window\n");
          return;
       }
       fs_file_t *file = ref->inst->data;
@@ -1653,13 +1668,13 @@ kobj_handle_t get_process_stdio(process_t *process, int fd) {
    if(h < 0) {
       switch(fd) {
          case 0:
-            h = fs_open(process, -1, "/dev/stdin", FS_FLAG_READONLY);
+            h = fs_open(process, -1, "/dev/stdin", FS_RIGHTS_R, 0);
             break;
          case 1:
-            h = fs_open(process, -1, "/dev/stdout", FS_FLAG_WRITEONLY);
+            h = fs_open(process, -1, "/dev/stdout", FS_RIGHTS_W, 0);
             break;
          case 2:
-            h = fs_open(process, -1, "/dev/stderr", FS_FLAG_WRITEONLY);
+            h = fs_open(process, -1, "/dev/stderr", FS_RIGHTS_W, 0);
             break;
       }
    }

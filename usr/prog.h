@@ -459,13 +459,7 @@ static inline void getwd(char *buf) {
    );
 }
 
-#define FS_FLAG_WRITEONLY 1
-#define FS_FLAG_READONLY 2
-#define FS_FLAG_TRUNCATE 4
-#define FS_FLAG_APPEND 8
-#define FS_FLAG_CREATE 16
-
-static inline handle_t openat(handle_t dir, char *path, int flag) {
+static inline handle_t openat(handle_t dir, char *path, uint32_t rights, uint32_t flags) {
    handle_t fd;
    asm volatile (
       "int $0x30"
@@ -473,14 +467,15 @@ static inline handle_t openat(handle_t dir, char *path, int flag) {
       : "a" (API_OPEN),
       "b" (dir),
       "c" ((uint32_t)path),
-      "d" (flag)
+      "d" (rights),
+      "S" (flags)
       : "cc", "memory"
    );
    return fd;
 }
 
-static inline handle_t open(char *path, int flag) {
-   return openat(-1, path, flag);
+static inline handle_t open(char *path, uint32_t rights, uint32_t flags) {
+   return openat(-1, path, rights, flags);
 }
 
 static inline int fsize(handle_t fd) {
@@ -547,11 +542,12 @@ static inline bool rename(handle_t file, char *newname) {
    return (bool)success;
 }
 
-static inline int launch_task(char *path, int argc, char **args, bool copy, bool paused, handle_t *h) {
-   handle_t file_h = open(path, FS_FLAG_READONLY);
+static inline int launch_task(char *path, int argc, char **args, handle_t root, bool copy, bool paused, handle_t *h) {
+   handle_t file_h = open(path, FS_RIGHTS_R, 0);
    if(file_h < 0) return -1;
    uint32_t flags =  (paused ? LAUNCH_PAUSED : 0) | (h ? LAUNCH_HANDLE : 0) | (copy ? LAUNCH_INHERIT_CWD|LAUNCH_NO_WINDOW : 0);
-   api_launch_info_t info = {.h = file_h, .argc = argc, .args = args, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT};
+   msg_handle_t root_msg = {.handle = root, .rights = FS_RIGHTS_RW};
+   api_launch_info_t info = {.h = file_h, .argc = argc, .args = args, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT, .root = root_msg};
    for(int i = 0; copy && i < 3; i++)
       info.stdio_handles[i] = STDIO_INHERIT;
    int t = launch_task_obj(info, h);

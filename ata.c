@@ -6,7 +6,7 @@
 #include "memory.h"
 #include "ata.h"
 #include "io.h"
-#include "windowmgr.h"
+#include "debug.h"
 #include "tasks.h"
 
 static int paused_task = -1;

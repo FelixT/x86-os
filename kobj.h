@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #include "ksync.h"
-#include "lib/api.h" // kobj_type_t
+#include "lib/api/kobj.h"
 
 // resources/objects that the kernel knows how to handle
 

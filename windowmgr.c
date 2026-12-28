@@ -329,31 +329,6 @@ void wm_event(wm_event_type_t type, int x, int y, int relX, int relY, uint16_t c
 
 gui_window_t *render_order[MAX_WINDOWS];
 
-void debug_writestr(char *str) {
-   if(windowCount == 0) { // before windowmgr init
-      com_write(str);
-      return;
-   }
-   window_writestr(str, 0, 0);
-}
-
-void debug_writehex(uint32_t num) {
-   if(windowCount == 0) return;
-   char out[20];
-   uinttohexstr(num, out);
-   window_writestr("0x", 0, 0);
-   window_writestr(out, 0, 0);
-}
-
-void debug_printf(char *format, ...) {
-   char buffer[512];
-   va_list args;
-   va_start(args, format);
-   vsnprintf(buffer, 512, format, args);
-   va_end(args);
-   debug_writestr(buffer);
-}
-
 int getFirstFreeIndex() {
    for(int i = 0; i < windowCount; i++) {
       if(gui_windows[i].closed)
@@ -821,6 +796,15 @@ void window_draw_content_region(gui_window_t *window, int offsetX, int offsetY, 
    width = maxX - offsetX;
    height = maxY - offsetY;
 
+   // clamp to screen
+   int screenX0 = winX + offsetX;
+   int screenY0 = winY + offsetY;
+   if(!clip_rect(&surface, &screenX0, &screenY0, &width, &height)) return;
+   offsetX = screenX0 - winX;
+   offsetY = screenY0 - winY;
+   maxX = offsetX + width;
+   maxY = offsetY + height;
+
    uint16_t *fb = gui_get_framebuffer();
    uint16_t *winfb = window->surface.buffer;
 
@@ -842,11 +826,11 @@ void window_draw_content_region(gui_window_t *window, int offsetX, int offsetY, 
       }
    }
 
-   if(!occlude && offsetX == 0 && width == winW) {
-      // fast path: copy entire row
+   if(!occlude) {
+      // fast path: copy whole rows of the region
       for(int y = offsetY; y < maxY; y++) {
          int screenY = winY + y;
-         memcpy_fast(&fb[screenY * surface.pitch + winX], &winfb[y * winW], width * sizeof(uint16_t));
+         memcpy_fast(&fb[screenY * surface.pitch + winX + offsetX], &winfb[y * winW + offsetX], width * sizeof(uint16_t));
       }
    } else {
       // general case: copy pixel by pixel
@@ -2215,6 +2199,7 @@ void desktop_setbgimg(uint8_t *img, int size) {
    gui_bgimage = img;
    gui_bgimage_size = size;
    gui_bg = bmp_get_colour(gui_bgimage, 0, 0);
+   wm_redrawall();
 }
 
 void desktop_draw() {

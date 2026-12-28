@@ -229,7 +229,6 @@ void term_cmd_help() {
    window_term_printf("  CLEAR, MOUSE, TASKS, LAUNCH path\n");
    window_term_printf("  TEST, MTRR, DESKTOP\n");
    window_term_printf("  MEM <page>, DMPMEM addr <bytes>\n");
-   window_term_printf("  BG colour, BGIMG path\n");
    window_term_printf("  PADDING size, PADDING_Y size\n");
    window_term_printf("  REDRAWALL\n");
    window_term_printf("  PCI, TASKI <task>, CHANNELS\n");
@@ -333,26 +332,6 @@ void term_cmd_desktop() {
 
 void term_cmd_launch(char *arg) {
    wm_queue_launch(arg, NULL, 0, true, false);
-}
-
-void term_cmd_bg(char *arg) {
-   int bg = stoi(arg);
-   gui_writenum(bg, 0);
-   extern int gui_bg;
-   gui_bg = bg;
-   gui_redrawall();
-}
-
-void term_cmd_bgimg(char *arg) {
-   int fsize;
-   uint8_t *bgimg = fs_read_file_kernel(arg, &fsize);
-   if(!bgimg) {
-      debug_printf("Image not found\n");
-      return;
-   }
-   desktop_setbgimg(bgimg, fsize);
-
-   gui_redrawall();
 }
 
 void term_cmd_mem(char *arg) {
@@ -604,10 +583,6 @@ void window_term_checkcmd(void *window) {
       term_cmd_padding_y((char*)arg);
    else if(strequ(command, "LAUNCH"))
       term_cmd_launch((char*)arg);
-   else if(strequ(command, "BGIMG"))
-      term_cmd_bgimg((char*)arg);
-   else if(strequ(command, "BG"))
-      term_cmd_bg((char*)arg);
    else if(strequ(command, "MEM"))
       term_cmd_mem((char*)arg);
    else if(strequ(command, "DMPMEM"))

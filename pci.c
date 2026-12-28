@@ -2,7 +2,7 @@
 
 #include "pci.h"
 
-#include "windowmgr.h"
+#include "debug.h"
 #include "memory.h"
 #include "paging.h"
 #include "msg.h"
@@ -258,6 +258,7 @@ kobj_handle_t pci_connect(process_t *process, uint16_t vendor, uint16_t device_i
 
 bool pci_control(kobj_ref_t *ref, process_t *process, int operation, uint32_t arg, uint32_t *out) {
    (void)out;
+   if(!(ref->rights & KOBJ_RIGHT_CONTROL)) return false;
    kobj_inst_t *inst = ref->inst;
    pci_device_t *device = inst->data;
 
