@@ -62,7 +62,7 @@ void _start(int argc, char **args) {
 
    char *new_args[1] = {"child"};
    handle_t prog_h;
-   int t = launch_task("/sys/prog7.elf", 1, new_args, -1, true, true, &prog_h);
+   launch_task("/sys/prog7.elf", 1, new_args, -1, true, true, &prog_h);
 
    set_window_title("Prog7");
    create_thread(&thread);
@@ -83,7 +83,7 @@ void _start(int argc, char **args) {
    if(r < 0)
       exit(1);
    
-   if(!unpause_task(t, prog_h))
+   if(!hcontrol(prog_h, PROCESS_CTRL_UNPAUSE, 0, NULL))
       exit(1);
    hrelease(prog_h);
 

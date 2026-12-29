@@ -334,43 +334,29 @@ static inline void queue_event(void *callback, int delta, void *msg) {
 }
 
 static inline int launch_task_obj(api_launch_info_t info, handle_t *h) {
-   int id;
+   uint32_t pid;
    handle_t out_h;
    asm volatile (
       "int $0x30;"
-      : "=b" (id), "=c" (out_h)
+      : "=b" (pid), "=c" (out_h)
       : "a" (API_LAUNCH_TASK),
       "b" ((uint32_t)&info)
       : "cc", "memory"
    );
    if(h) *h = out_h;
-   return id;
+   return pid;
 }
 
-static inline bool unpause_task(int id, handle_t proc_h) {
-   bool success;
+static inline handle_t get_process_handle(uint32_t pid) {
+   handle_t h;
    asm volatile (
       "int $0x30;"
-      : "=b" (success)
-      : "a" (API_UNPAUSE),
-      "b" (id),
-      "c" (proc_h)
+      : "=b" (h)
+      : "a" (API_GET_PROCESS_HANDLE),
+      "b" (pid)
       : "cc", "memory"
    );
-   return success;
-}
-
-static inline bool end_task(int id, handle_t proc_h) {
-   bool r;
-   asm volatile (
-      "int $0x30;"
-      : "=b" (r)
-      : "a" (API_KILL_TASK),
-      "b" ((uint32_t)id),
-      "c" (proc_h)
-      : "cc", "memory"
-   );
-   return r;
+   return h;
 }
 
 static inline bool set_setting(api_setting_t setting, uint32_t value) {
@@ -542,7 +528,7 @@ static inline bool rename(handle_t file, char *newname) {
    return (bool)success;
 }
 
-static inline int launch_task(char *path, int argc, char **args, handle_t root, bool copy, bool paused, handle_t *h) {
+static inline uint32_t launch_task(char *path, int argc, char **args, handle_t root, bool copy, bool paused, handle_t *h) {
    handle_t file_h = open(path, FS_RIGHTS_R, 0);
    if(file_h < 0) return -1;
    uint32_t flags =  (paused ? LAUNCH_PAUSED : 0) | (h ? LAUNCH_HANDLE : 0) | (copy ? LAUNCH_INHERIT_CWD|LAUNCH_NO_WINDOW : 0);
@@ -550,9 +536,9 @@ static inline int launch_task(char *path, int argc, char **args, handle_t root, 
    api_launch_info_t info = {.h = file_h, .argc = argc, .args = args, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT, .root = root_msg};
    for(int i = 0; copy && i < 3; i++)
       info.stdio_handles[i] = STDIO_INHERIT;
-   int t = launch_task_obj(info, h);
+   uint32_t pid = launch_task_obj(info, h);
    close(file_h);
-   return t;
+   return pid;
 }
 
 static inline void *vm_alloc(uint32_t size, bool reserve) {
@@ -629,24 +615,13 @@ static inline void set_window_size(int width, int height, int w) {
    );
 }
 
-static inline void focus_task(int taskid) {
+static inline void focus_process(uint32_t pid) {
    asm volatile (
       "int $0x30"
-      :: "a" (API_FOCUS_TASK),
-      "b" (taskid)
+      :: "a" (API_FOCUS_PROCESS),
+      "b" (pid)
       : "cc", "memory"
    );
-}
-
-static inline int get_taskid() {
-   int taskid;
-   asm volatile (
-      "int $0x30"
-      : "=b" (taskid)
-      : "a" (API_GET_TASKID)
-      : "cc", "memory"
-   );
-   return taskid;
 }
 
 static inline void set_window_position(int x, int y, int window) {
@@ -732,16 +707,16 @@ static inline bool close_window(int index) {
    return (bool)success;
 }
 
-static inline int create_thread(void (*func)()) {
-   int id;
+static inline uint32_t create_thread(void (*func)()) {
+   uint32_t uid; // task uid
    asm volatile(
       "int $0x30"
-      : "=b" (id)
+      : "=b" (uid)
       : "a" (API_CREATE_THREAD),
       "b" ((uint32_t)func)
       : "cc", "memory"
    );
-   return id;
+   return uid;
 }
 
 static inline int get_tasks(api_task_t *tasks, int count) {

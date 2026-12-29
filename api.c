@@ -70,20 +70,18 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_UNMAP] = &api_unmap,
    [API_CREATE_THREAD] = &api_create_thread,
    [API_GET_TASKS] = &api_get_tasks,
-   [API_KILL_TASK] = &api_kill_task,
    [API_UNLINK] = &api_unlink,
    [API_RMDIR] = &api_rmdir,
    [API_PIPE] = &api_pipe,
-   [API_UNPAUSE] = &api_unpause,
+   [API_GET_PROCESS_HANDLE] = &api_get_process_handle,
    [API_CLOSE] = &api_close,
    [API_DUP_HANDLE] = &api_dup_handle,
    [API_GET_TIME] = &api_get_time,
    [API_FUTEX_WAIT] = &api_futex_wait,
    [API_FUTEX_WAKE] = &api_futex_wake,
    [API_SHARED_CREATE] = &api_shared_create,
-   [API_FOCUS_TASK] = &api_focus_task,
+   [API_FOCUS_PROCESS] = &api_focus_process,
    [API_MAP] = &api_map,
-   [API_GET_TASKID] = &api_get_taskid,
    [API_PCI_CONNECT] = &api_pci_connect,
    [API_PCI_EXISTS] = &api_pci_exists,
    [API_DMA] = &api_dma,
@@ -120,7 +118,7 @@ static inline gui_window_t *api_get_window() {
 }
 
 static inline void api_write_to_task(char *out) {
-   task_write_to_window(get_current_task(), out, false);
+   process_write_to_window(get_current_process(), out, false);
 }
 
 void api_printf(char *format, ...) {
@@ -318,11 +316,9 @@ void api_redraw_region(registers_t *regs) {
 void api_end_task(registers_t *regs) {
    // return with status ebx
    int status = regs->ebx;
-   api_printf("Ending with status %i\n", status);
    if(status < 0)
       status = END_STATUS_EXIT_INVALID; // negative codes reserved for kernel
-
-   end_task(get_current_task(), regs, status);
+   end_task(get_current_task(), status);
 }
 
 void api_wm_override(registers_t *regs) {
@@ -579,7 +575,7 @@ void api_launch_task(registers_t *regs) {
    }
    if(copied_handles) kfree(copied_handles);
 
-   regs->ebx = new_task;
+   regs->ebx = task->process->uid;
 
    task->enabled = true;
    if(info->flags & LAUNCH_PAUSED)
@@ -1090,7 +1086,7 @@ void api_close_window(registers_t *regs) {
 
 void api_create_thread(registers_t *regs) {
    // IN: ebx: location of routine to invoke for new thread
-   // OUT: ebx: task index, -1 on failure
+   // OUT: ebx: task uid, -1 on failure
 
    int task_index = get_free_task_index();
    if(task_index == -1) {
@@ -1123,24 +1119,7 @@ void api_create_thread(registers_t *regs) {
    task->registers.eflags = regs->eflags;
    task->enabled = true;
 
-   regs->ebx = task_index;
-}
-
-void api_kill_task(registers_t *regs) {
-   // IN: ebx: task index
-   // IN: ecx: handle or -1 (escalated)
-   // OUT: ebx: bool success
-   task_state_t *caller = get_current_task_state();
-   int index = regs->ebx;
-   handle_t h = regs->ecx;
-   regs->ebx = 0;
-   task_state_t *task = index >= 0 && index < TOTAL_TASKS ? &gettasks()[index] : NULL;
-   if(!task || !task->enabled) return;
-   // check permission
-   if(task->process != caller->process && !caller->process->privileged && !check_process_handle_access(caller->process, task->process, h))
-      return;
-   end_result_t r = end_task(index, regs, END_STATUS_KILLED_SYSCALL);
-   api_write_regs(regs, caller)->ebx = r != END_FAILED; // done or deferred (ends after its syscall). allows ending current task (end_task switched task)
+   regs->ebx = task->task_uid;
 }
 
 void api_set_setting(registers_t *regs) {
@@ -1375,21 +1354,19 @@ void api_set_window_minimised(registers_t *regs) {
    window_minimise(window, (bool)regs->ebx);
 }
 
-void api_focus_task(registers_t *regs) {
-   // IN: ebx taskid
-   int taskid = regs->ebx;
-   if(taskid < 0 || taskid >= TOTAL_TASKS) return;
-   task_state_t *task = &gettasks()[taskid];
-   if(!task->enabled || !task->process) return;
-   if(task->process->window < 0 || task->process->window >= MAX_WINDOWS) return;
-   gui_window_t *window = getWindow(task->process->window);
+void api_focus_process(registers_t *regs) {
+   // IN: ebx process uid
+   // OUT: ebx bool success
+   uint32_t pid = regs->ebx;
+   regs->ebx = 0;
+   process_t *process = process_from_uid(pid);
+   if(!process) return;
+   int w = process->window;
+   if(w < 0 || w >= MAX_WINDOWS) return;
+   gui_window_t *window = getWindow(w);
    if(window->closed) return;
    window_minimise(window, false);
-}
-
-void api_get_taskid(registers_t *regs) {
-   // OUT: ebx taskid
-   regs->ebx = get_current_task();
+   regs->ebx = 1;
 }
 
 void api_get_tasks(registers_t *regs) {
@@ -1423,11 +1400,11 @@ void api_get_tasks(registers_t *regs) {
       if(!task_state->process || task_state->process->no_threads == 0)
          continue;
       api_task->parentid = task_state->process->threads[0]->task_id;
-      if(api_task->id != api_task->parentid)
-         continue; // child process
-      // parent thread
       process_t *process = task_state->process;
       api_task->process_uid = process->uid;
+      api_task->cur_process = (process == get_current_process());
+      if(api_task->id != api_task->parentid)
+         continue; // child process
       api_task->heap_start = process->heap_start;
       api_task->heap_end = process->heap_end;
       api_task->prog_entry = process->prog_entry;
@@ -1492,34 +1469,18 @@ void api_pipe(registers_t *regs) {
    regs->edx = write_h;
 }
 
-void api_unpause(registers_t *regs) {
-   // IN: ebx - task id
-   // IN: ecx - process handle
-   // OUT: ebx - task is unpaused or pause is pending
-   int task_id = regs->ebx;
-   regs->ebx = 0;
-   if(task_id < 0 || task_id >= TOTAL_TASKS) {
-      debug_printf("api_unpause: invalid task id\n");
+void api_get_process_handle(registers_t *regs) {
+   // IN: ebx - process uid
+   // OUT: ebx - handle
+   uint32_t pid = regs->ebx;
+   regs->ebx = -1;
+   process_t *process = process_from_uid(pid);
+   if(!process) return;
+   if(get_current_process() != process && !get_current_process()->privileged) {
+      debug_printf("api_get_process_handle: denied for unprivileged task\n");
       return;
    }
-   task_state_t *task = &gettasks()[task_id];
-   if(task->paused && task->pause_reason != PAUSE_LAUNCH && task->pause_reason != PAUSE_SNOOZE) {
-      debug_printf("Couldn't unpause task %i - paused for reason %i\n", task->task_id, task->pause_reason);
-      return;
-   }
-   task_state_t *caller = get_current_task_state();
-   handle_t h = regs->ecx;
-   // check permission
-   if(task->process != caller->process && !caller->process->privileged && !check_process_handle_access(caller->process, task->process, h))
-      return;
-
-   regs->ebx = 1;
-   if(!task->paused) {
-      task->wake_pending = true; // latch it for the next snooze
-      return;
-   }
-   task_resume(task);
-   task_interrupt_set(task_id, true); // run it once the syscall finishes
+   regs->ebx = create_process_handle(get_current_process(), process);
 }
 
 // duplicate handle - hdup
@@ -1929,7 +1890,7 @@ void api_msg_send(registers_t *regs) {
 
 void api_snooze(registers_t *regs) {
    // pause + yield, wait for something to wake
-   // can be a api_unpause, any callback, or a msg with no msg_func (ie allow polling for msgs)
+   // can be a hcontrol unpause, any callback, or a msg with no msg_func (ie allow polling for msgs)
    task_state_t *task = get_current_task_state();
    if(task->routine != E_NONE) {
       regs->ebx = 0;

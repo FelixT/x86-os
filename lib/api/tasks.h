@@ -14,8 +14,9 @@ typedef struct api_task_t {
    bool paused;
    uint32_t ticks;
    int parentid;
-   // for processes
    uint32_t process_uid;
+   bool cur_process; // task is thread of calling process
+   // per process - populated for main thread only
    uint32_t heap_start; // heap/end of ds (vmem location)
    uint32_t heap_end;
    uint32_t prog_entry; // addr of program entry point
@@ -52,5 +53,10 @@ typedef struct api_launch_info_t {
    int handle_count;
    msg_handle_t root;
 } api_launch_info_t;
+
+typedef enum { // arg: thread task uid or 0 for main thread
+   PROCESS_CTRL_UNPAUSE,
+   PROCESS_CTRL_KILL
+} process_ctrl_t;
 
 #endif

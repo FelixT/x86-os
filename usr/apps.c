@@ -125,15 +125,14 @@ void mouseout(int window) {
 
 void open_clicked(wo_t *btn, int w) {
    (void)w;
-   int taskid = (int)btn->user_data;
-   focus_task(taskid);
+   uint32_t pid = (uint32_t)btn->user_data;
+   focus_process(pid);
 }
 
 wo_t *check_open_tasks() {
    int task_count = get_tasks(NULL, 0);
    api_task_t *tasks = malloc(sizeof(api_task_t)*task_count);
    int read = get_tasks(tasks, task_count);
-   int current_task = get_taskid();
 
    int w = 100;
 
@@ -146,10 +145,10 @@ wo_t *check_open_tasks() {
 
    for(int i = 0; i < read; i++) {
       api_task_t *task = &tasks[i];
-      if(task->id == current_task) continue;
+      if(task->cur_process) continue;
       if(strlen(task->main_window_name) == 0) continue;
       wo_t *button = create_button(2, y, w-4, 20, task->main_window_name);
-      button->user_data = (void*)task->id;
+      button->user_data = (void*)task->process_uid;
       set_button_release(button, &open_clicked);
       canvas_add(canvas, button);
       y += 22;

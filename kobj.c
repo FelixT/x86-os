@@ -76,7 +76,8 @@ const kobj_t kobjs[KOBJ_NONE+1] = {
       .stop_func = NULL,
       .connect_func = NULL,
       .map_func = NULL,
-      .default_rights = KOBJ_RIGHT_READ|KOBJ_RIGHT_CONTROL
+      .default_rights = KOBJ_RIGHT_READ|KOBJ_RIGHT_CONTROL,
+      .control_func = &process_control
    },
    [KOBJ_TIMER] = {
       .type = KOBJ_TIMER,

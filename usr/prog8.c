@@ -130,10 +130,10 @@ void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t
       exit(1);
    msg_handle_t root_msg = {.handle = img_dir, .rights = FS_RIGHTS_R};
    api_launch_info_t info = {.h = file_h, .argc = 1, .args = cargs, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT, .root = root_msg};
-   int task = launch_task_obj(info, &h);
+   launch_task_obj(info, &h);
    close(img_dir);
    close(file_h);
-   unpause_task(task, h);
+   hcontrol(h, PROCESS_CTRL_UNPAUSE, 0, NULL);
    hrelease(h);
 
    handle_t handle;

@@ -62,7 +62,7 @@ typedef struct task_event_t {
 typedef enum {
    PAUSE_NONE = 0,
    PAUSE_SNOOZE, // api_snooze, woken by events (currently msg, unpause syscall, todo: any callback)
-   PAUSE_LAUNCH, // launched paused, needs api_unpause
+   PAUSE_LAUNCH, // launched paused, needs hcontrol unpause
    PAUSE_READ, // read/write
    PAUSE_SLEEP, // wait on timer
    PAUSE_FUTEX, // wait on futex_wake
@@ -161,7 +161,7 @@ typedef struct task_state_t {
 #define END_STATUS_KILLED -1 // killed by kernel
 #define END_STATUS_KILLED_CRASHED -2 // killed following program crash (overrides others)
 #define END_STATUS_KILLED_WINDOW -3 // killed by closing the window
-#define END_STATUS_KILLED_SYSCALL -4 // killed by api_kill_task
+#define END_STATUS_KILLED_SYSCALL -4 // killed via process hcontrol
 #define END_STATUS_EXIT_INVALID -5 // invalid status provided to exit()
 #define END_STATUS_CREATE_FAILED -6
 
@@ -178,7 +178,7 @@ bool setup_task_window(int index, bool focus, bool minimised);
 void task_discard_entry(int index);
 void free_launch_args(char **args, int argc);
 
-end_result_t end_task(int index, registers_t *regs, int status);
+end_result_t end_task(int index, int status);
 void tasks_alloc();
 void tasks_init();
 void switch_task(registers_t *regs, bool resume);
@@ -213,6 +213,7 @@ page_dir_entry_t *get_current_task_pagedir();
 int get_task_from_window(int windowIndex);
 int get_free_task_index();
 void task_unreserve(int task);
+process_t *process_from_uid(uint32_t uid);
 
 bool task_call_subroutine(registers_t *regs, task_state_t *task, task_event_type_t type, uint32_t addr, uint32_t *args, int argc);
 bool task_queue_subroutine(task_state_t *task, task_event_type_t type, uint32_t addr, uint32_t *args, int argc);
@@ -224,7 +225,7 @@ void task_resume(task_state_t *task);
 void tss_init();
 void tss_df_init();
 
-void task_write_to_window(int task, char *out, bool children);
+void process_write_to_window(process_t *process, char *out, bool children);
 void task_reset_windows(int task);
 
 bool task_addr_demand_paged(process_t *process, uint32_t addr);
@@ -254,11 +255,11 @@ void process_free_vm(process_t *process);
 vm_region_t *process_find_vm(process_t *process, uint32_t vaddr);
 uint32_t process_map_kobj(process_t *process, kobj_ref_t *ref, int index);
 
-void tasks_tick();
 handle_t create_process_handle(process_t *owner, process_t *process);
 void free_process_handle(kobj_inst_t *inst);
-bool check_process_handle_access(process_t *process, process_t *target, handle_t h);
+bool process_control(kobj_ref_t *ref, process_t *process, int operation, uint32_t arg, uint32_t *out);
 
+void tasks_tick();
 void task_interrupt_save();
 void task_interrupt_complete(registers_t *regs);
 bool task_interrupt_set(int taskid, bool replace);

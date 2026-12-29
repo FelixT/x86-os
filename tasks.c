@@ -18,8 +18,8 @@ static int next_task = -1; // next task to switch to after interrupt (-1 for yie
 int current_task = -1;
 bool switching = false; // preemptive multitasking
 
-uint32_t process_uid_counter = 0;
-uint32_t task_uid_counter = 0;
+uint32_t process_uid_counter = 1;
+uint32_t task_uid_counter = 1;
 uint32_t task_event_counter = 0; // incremented on start/end
 
 static vm_region_range_t vm_ranges[] = {
@@ -78,7 +78,10 @@ void task_interrupt_complete(registers_t *regs) {
 
    bool yield = next_task == -1;
    task_state_t *next_task_state = task_can_be_swapped_to(next_task) ? &tasks[next_task] : NULL;
-   if(!yield && !next_task_state) return;
+   if(!yield && !next_task_state) {
+      if(int_kernel || task_can_be_swapped_to(current_task)) return;
+      yield = true; // current task can't be swapped to
+   }
 
    if(int_kernel) {
       if(yield)
@@ -388,17 +391,11 @@ static void end_process(process_t *process, int status) {
    kfree(process);
 }
 
-static end_result_t end_task_helper(task_state_t *task, registers_t *regs, int status, bool child) {
+static end_result_t end_task_helper(task_state_t *task, int status, bool child) {
    int index = task->task_id;
    if(!task->enabled) {
       debug_printf("Task %u already ended\n", index);
       return END_DONE;
-   }
-
-   if(!regs && !child && get_current_task() == index) {
-      // note: freeing child tasks/threads doesn't pass regs
-      debug_printf("end_task called without regs on current task\n");
-      kernel_panic();
    }
 
    if(task->kernel_esp) {
@@ -411,9 +408,6 @@ static end_result_t end_task_helper(task_state_t *task, registers_t *regs, int s
          return END_DEFERRED;
       }
    }
-
-   if(task->process->window >= 0)
-      task_write_to_window(index, "<Task ended>\n", true);
 
    if(task->routine != E_NONE) {
       debug_printf("Task was in routine %i\n", task->routine);
@@ -449,7 +443,7 @@ static end_result_t end_task_helper(task_state_t *task, registers_t *regs, int s
       for(int i = 1; i < MAX_TASK_THREADS; i++) {
          task_state_t *thread = task->process->threads[i];
          if(!thread) continue;
-         if(end_task_helper(thread, NULL, status, true) != END_DONE) {
+         if(end_task_helper(thread, status, true) != END_DONE) {
             task->process->threads[i] = NULL;
             task->process->threads[remaining_threads++] = thread;
          } else {
@@ -459,6 +453,11 @@ static end_result_t end_task_helper(task_state_t *task, registers_t *regs, int s
       }
 
       if(!remaining_threads) {
+         if(task->process->window >= 0) {
+            char buf[64];
+            snprintf(buf, 64, "<Process ended (%i)>\n", status);
+            process_write_to_window(task->process, buf, true);
+         }
          end_process(task->process, status);
       } else {
          debug_printf("%i threads couldn't be ended\n", remaining_threads);
@@ -481,8 +480,9 @@ static end_result_t end_task_helper(task_state_t *task, registers_t *regs, int s
    task->reserved = false;
    task->routine = E_NONE;
 
-   if(regs && !get_current_task_state()->enabled)
-      switch_task(regs, false);
+   // current task ended, switch away after syscall
+   if(!child && !get_current_task_state()->enabled)
+      task_interrupt_set(-1, true);
 
    task_event_counter++;
 
@@ -490,7 +490,7 @@ static end_result_t end_task_helper(task_state_t *task, registers_t *regs, int s
 }
 
 // status < 0 are kernel statuses
-end_result_t end_task(int index, registers_t *regs, int status) {
+end_result_t end_task(int index, int status) {
    if(index < 0 || index >= TOTAL_TASKS) return END_FAILED;
    if(index == 0) {
       debug_printf("Can't kill idle process\n");
@@ -499,7 +499,7 @@ end_result_t end_task(int index, registers_t *regs, int status) {
    task_state_t *task = &gettasks()[index];
    if(task->crashed) status = END_STATUS_KILLED_CRASHED; // overrides other statuses
 
-   return end_task_helper(task, regs, status, false);
+   return end_task_helper(task, status, false);
 }
 
 void tasks_alloc() {
@@ -653,7 +653,7 @@ int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle
 // abort & cleanup tasks_setup_elf
 void task_abort_setup(int index) {
    tasks[index].enabled = true; // must be enabled for end_task
-   if(end_task(index, NULL, END_STATUS_CREATE_FAILED) == END_FAILED)
+   if(end_task(index, END_STATUS_CREATE_FAILED) == END_FAILED)
       return;
 }
 
@@ -1232,10 +1232,9 @@ void task_subroutine_end(registers_t *regs) {
    }
 }
 
-void task_write_to_window(int task, char *out, bool children) {
-   task_state_t *t = &tasks[task];
+void process_write_to_window(process_t *process, char *out, bool children) {
    // write to task main window if it exists, otherwise write to fd 1
-   int w = t->process->window;
+   int w = process->window;
    if(w >= 0 && w < getWindowCount() && !getWindow(w)->closed) {
       gui_window_t *window = getWindow(w);
       window_writestr(out, window->txtcolour, w);
@@ -1248,15 +1247,15 @@ void task_write_to_window(int task, char *out, bool children) {
       }
    } else {
       // write to fd/handle 1 (stdout)
-      kobj_handle_t fd1 = get_process_stdio(t->process, 1); // opens if not already
-      kobj_ref_t *ref = fd1 >= 0 ? process_get_kobj_type(t->process, fd1, KOBJ_FILE) : NULL;
+      kobj_handle_t fd1 = get_process_stdio(process, 1); // opens if not already
+      kobj_ref_t *ref = fd1 >= 0 ? process_get_kobj_type(process, fd1, KOBJ_FILE) : NULL;
       if(!ref || !(ref->rights & KOBJ_RIGHT_WRITE)) {
-         debug_printf("task_write_to_window: invalid fd 1 / no main window\n");
+         debug_printf("process_write_to_window: invalid fd 1 / no main window\n");
          return;
       }
       fs_file_t *file = ref->inst->data;
       if(file->type == FS_TYPE_FILE && !get_current_task_state()->in_syscall) {
-         debug_printf("task_write_to_window: can't write to file from irq\n"); // write to file may block
+         debug_printf("process_write_to_window: can't write to file from irq\n"); // write to file may block
          return;
       }
       int r = fs_write(file, (uint8_t*)out, strlen(out), -1);
@@ -1744,10 +1743,52 @@ void free_process_handle(kobj_inst_t *inst) {
    kfree(process_obj);
 }
 
-bool check_process_handle_access(process_t *process, process_t *target, handle_t h) {
-   kobj_ref_t *ref = process_get_kobj_type(process, h, KOBJ_PROCESS);
-   if(!ref) return false;
+process_t *process_from_uid(uint32_t uid) {
+   for(int i = 0; i < TOTAL_TASKS; i++) {
+      task_state_t *task = &tasks[i];
+      if(task->enabled && task->process && task->process->uid == uid)
+         return task->process;
+   }
+   return NULL;
+}
+
+// 0 = main thread
+static task_state_t *process_find_thread(process_t *process, uint32_t uid) {
+   if(uid == 0) return process->threads[0];
+   for(int i = 0; i < MAX_TASK_THREADS; i++) {
+      task_state_t *thread = process->threads[i];
+      if(thread && thread->task_uid == uid) return thread;
+   }
+   return NULL;
+}
+
+bool process_control(kobj_ref_t *ref, process_t *process, int operation, uint32_t arg, uint32_t *out) {
+   (void)out;
+   (void)process;
    if(!(ref->rights & KOBJ_RIGHT_CONTROL)) return false;
-   process_obj_t *process_obj = ref->inst->data;
-   return process_obj->process == target && process_obj->process_uid == target->uid;
+   kobj_inst_t *inst = ref->inst;
+   process_obj_t *process_obj = inst->data;
+   if(!process_obj->process) return false;
+
+   task_state_t *task = process_find_thread(process_obj->process, arg);
+   if(!task) return false;
+
+   switch(operation) {
+      case PROCESS_CTRL_UNPAUSE:
+         if(task->paused && task->pause_reason != PAUSE_LAUNCH && task->pause_reason != PAUSE_SNOOZE) {
+            debug_printf("Couldn't unpause task %i - paused for reason %i\n", task->task_id, task->pause_reason);
+            return false;
+         }
+         if(!task->paused) {
+            task->wake_pending = true; // latch it for the next snooze
+            return true;
+         }
+         task_resume(task);
+         task_interrupt_set(task->task_id, true); // run it once the syscall finishes
+         return true;
+      case PROCESS_CTRL_KILL:
+         return end_task(task->task_id, END_STATUS_KILLED_SYSCALL) != END_FAILED; // killed or kill deferred
+   }
+
+   return false;
 }

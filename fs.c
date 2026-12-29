@@ -460,7 +460,7 @@ static size_t fs_pipe_fill(fs_pipe_t *pipe, int task, void *src, size_t max) {
    return written;
 }
 
-// task -1 for kernel, e.g. in task_write_to_window
+// task -1 for kernel, e.g. in process_write_to_window
 int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
    if(file->type == FS_TYPE_TERM) {
       if(get_window_checked(file->window_index, file->window_uid)) {

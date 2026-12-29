@@ -10,11 +10,15 @@ int task_count;
 api_task_t *tasks;
 dialog_t *dialog;
 
-int selected_task = -1;
+uint32_t selected_pid = 0; // process uid
+uint32_t selected_uid = 0; // task uid
+
+uint32_t monitor_counter = 1;
 
 void task_show_info(int index) {
    api_task_t *task = &tasks[index];
-   selected_task = task->id;
+   selected_pid = task->process_uid;
+   selected_uid = task->uid;
    bool main_thread = task->id == task->parentid;
    dialog_get(dialog, "info_label")->visible = false;
    dialog_get(dialog, "info_canvas")->visible = true;
@@ -102,7 +106,11 @@ void end_task_callback(wo_t *wo, int window) {
    if(!escalated)
       escalated = escalate();
    if(!escalated) return;
-   end_task(selected_task, -1);
+   if(!selected_pid) return;
+   handle_t h = get_process_handle(selected_pid);
+   if(h < 0) return;
+   hcontrol(h, PROCESS_CTRL_KILL, selected_uid, NULL);
+   hrelease(h);
    show_tasks();
    clear();
    ui_redraw(dialog->ui);
@@ -130,8 +138,8 @@ void get_key(uint32_t uid, char out[5]) {
    snprintf(out, 5, "%h", uid);
 }
 
-static bool monitor_open(dialog_t *m_dialog, int w, int tid) {
-   return m_dialog->active && m_dialog->window == w && (int)m_dialog->state == tid;
+static bool monitor_open(dialog_t *m_dialog, int w, uint32_t id) {
+   return m_dialog->active && m_dialog->window == w && (uint32_t)m_dialog->state == id;
 }
 
 void monitor_thread() {
@@ -147,8 +155,8 @@ void monitor_thread() {
       close_window(w);
       _exit(1);
    }
-   int tid = get_taskid();
-   m_dialog->state = (void*)tid; // set after dialog_init, which resets state
+   uint32_t id = monitor_counter++;
+   m_dialog->state = (void*)id;
    dialog_set_title(m_dialog, "Task Monitor");
 
    int t = get_tasks(NULL, 0);
@@ -165,7 +173,7 @@ void monitor_thread() {
 
    while(true) {
       sleep(1000);
-      if(!monitor_open(m_dialog, w, tid))
+      if(!monitor_open(m_dialog, w, id))
          break;
 
       t = get_tasks(NULL, 0);

@@ -187,7 +187,7 @@ void software_handler(registers_t *regs, int index) {
    task->in_syscall = false;
    if(task->kill_pending) {
       debug_printf("Killed after syscall %i\n", task->syscall_no);
-      end_task(task->task_id, regs, task->pending_kill_status);
+      end_task(task->task_id, task->pending_kill_status);
    }
 }
 
@@ -584,7 +584,7 @@ void err_exception_handler(int int_no, registers_t *regs) {
    gui_writestrat(buffer, gui_rgb16(255, 200, 200), 122, 2);
 
    if(int_no == 14)
-      debug_printf("Page fault at address 0x%h\n", read_cr2());
+      debug_printf("Page fault at address 0x%h, eip 0x%h\n", read_cr2(), regs->eip);
 
    fault_type_t fault_type = identify_fault_type(regs);
    if(fault_type == FAULT_USER) {

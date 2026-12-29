@@ -558,7 +558,7 @@ void term_pipe(char *arg1, char *arg2) {
    if(file2_h < 0) {
       printf("Failed to launch %s\n", path2);
       close(fds[0]);
-      end_task(prog1_id, prog1_h);
+      hcontrol(prog1_h, PROCESS_CTRL_KILL, 0, NULL);
       hrelease(prog1_h);
       return;
    }
@@ -569,13 +569,13 @@ void term_pipe(char *arg1, char *arg2) {
    close(fds[0]);
    if(prog2_id < 0) {
       printf("Failed to launch %s\n", path2);
-      end_task(prog1_id, prog1_h);
+      hcontrol(prog1_h, PROCESS_CTRL_KILL, 0, NULL);
       hrelease(prog1_h);
       return;
    }
 
-   unpause_task(prog1_id, prog1_h);
-   unpause_task(prog2_id, prog2_h);
+   hcontrol(prog1_h, PROCESS_CTRL_UNPAUSE, 0, NULL);
+   hcontrol(prog2_h, PROCESS_CTRL_UNPAUSE, 0, NULL);
    hrelease(prog1_h);
    hrelease(prog2_h);
 }
