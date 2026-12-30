@@ -25,7 +25,6 @@ typedef struct api_task_t {
    uint32_t vmem_end;
    int no_allocated;
    bool privileged;
-   char working_dir[MAX_PATH];
    char exe_path[MAX_PATH];
    char main_window_name[32];
 } api_task_t;
@@ -38,7 +37,6 @@ typedef struct api_task_t {
 #define LAUNCH_PAUSED (1u << 1) // start paused
 #define LAUNCH_HANDLE (1u << 2) // return handle
 #define LAUNCH_NO_WINDOW (1u << 3)
-#define LAUNCH_INHERIT_CWD (1u << 4) // copy working directory from parent
 
 #define API_LAUNCH_MAX_ARGS 32
 #define API_LAUNCH_MAX_HANDLES 32

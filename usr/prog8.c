@@ -5,9 +5,7 @@
 
 // ipc shared memory test program
 
-void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t root) {
-   (void)handle_count;
-   (void)handles;
+int main(int argc, char **args) {
    wm_override(WM_DRAW, NULL, -1);
 
    // child/client
@@ -15,53 +13,53 @@ void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t
       printf("child task\n");
 
       // create shared memory
-      handle_t img1_file = openat(root, "bg2.bmp", FS_RIGHTS_R, 0);
+      handle_t img1_file = open("bg2.bmp", FS_RIGHTS_R, 0);
       if(img1_file < 0) {
          printf("opening img1 failed\n");
-         exit(1);
+         return 1;
       }
       int img1_size = fsize(img1_file);
       handle_t shared = shared_create(img1_size);
       if(shared < 0) {
          printf("shared_create failed\n");
-         exit(1);
+         return 1;
       }
       printf("created shared mem handle %i\n", shared);
       uint8_t *shared_mem = map(shared, 0);
       if(!shared_mem) {
          printf("map failed\n");
-         exit(1);
+         return 1;
       }
 
       uint8_t *img1 = malloc(img1_size);
       if(read(img1_file, (char*)img1, img1_size) < 0) {
          printf("read failed\n");
-         exit(1);
+         return 1;
       }
       close(img1_file);
 
       bmp_draw(img1, 0, 0, 1, false);
       redraw();
 
-      handle_t img2_file = openat(root, "bg16.bmp", FS_RIGHTS_R, 0);
+      handle_t img2_file = open("bg16.bmp", FS_RIGHTS_R, 0);
       if(img2_file < 0) {
          printf("opening img2 failed");
-         exit(1);
+         return 1;
       }
       int img2_size = fsize(img2_file);
       uint8_t *img2 = malloc(img2_size);
       if(read(img2_file, (char*)img2, img2_size) < 0) {
          printf("read failed\n");
-         exit(1);
+         return 1;
       }
       close(img2_file);
-      close(root);
+      close(get_root());
 
       handle_t conn_h;
       int r = port_connect("/prog8", &conn_h);
       if(r < 0) {
          printf("couldn't connect to channel\n");
-         exit(1);
+         return 1;
       }
       msg_handle_t handles[] = {MSG_HANDLE(shared)};
       uint8_t cmd = 1; // 1 = redraw, 0 = quit
@@ -75,13 +73,13 @@ void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t
       r = msg_sync_send_obj(conn_h, &send_msg, &recv_msg);
       if(r < 0) {
          printf("send fail %i\n", r);
-         exit(1);
+         return 1;
       }
 
       printf("received %i\n", buf[0]);
       if(!buf[0]) {
          printf("server rejected shared mem\n");
-         exit(0);
+         return 1;
       }
 
       clear();
@@ -105,20 +103,20 @@ void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t
          printf("received %i\n", buf[0]);
       }
 
-      exit(0);
+      return 0;
    }
 
    // parent/server
    handle_t img_dir = open("/bmp/", FS_RIGHTS_R, 0);
    if(img_dir < 0) {
       printf("opening img dir failed\n");
-      exit(1);
+      return 1;
    }
 
    handle_t port_h;
    int r = create_port("/prog8", false, &port_h);
    if(r < 0)
-      exit(1);
+      return 1;
 
    // launch child
    char *cpath = "/sys/prog8.elf";
@@ -127,7 +125,7 @@ void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t
    handle_t h;
    handle_t file_h = open(cpath, FS_RIGHTS_R, 0);
    if(file_h < 0)
-      exit(1);
+      return 1;
    msg_handle_t root_msg = {.handle = img_dir, .rights = FS_RIGHTS_R};
    api_launch_info_t info = {.h = file_h, .argc = 1, .args = cargs, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT, .root = root_msg};
    launch_task_obj(info, &h);
@@ -188,5 +186,5 @@ void _start(int argc, char **args, int handle_count, handle_t *handles, handle_t
       }
    }
 
-   exit(0);
+   return 0;
 }

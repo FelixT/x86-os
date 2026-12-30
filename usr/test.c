@@ -180,13 +180,15 @@ int test_dma(void) {
    return 0;
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
 
    int tmpfd = open("/tmp", FS_RIGHTS_R, 0);
    if(tmpfd < 0) {
       if(!mkdir("/tmp")) {
          printf("Couldn't create /tmp dir\n");
-         exit(1);
+         return 1;
       }
    } else {
       close(tmpfd);
@@ -194,7 +196,7 @@ void _start() {
 
    if(!make_scratch()) {
       printf("Couldn't create scratch file " SCRATCH_FILE "\n");
-      exit(1);
+      return 1;
    }
 
    test_func(&test_fopen_file, "fopen_file");

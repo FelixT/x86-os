@@ -114,11 +114,11 @@ static wo_t *create_item(dialog_t *dialog, int x, int y, fs_dir_entry_t *entry) 
 bool load_folder(char *path) {
    // loads folder in new window
 
-   int dir_size = read_dir(path, NULL, 0);
+   int dir_size = read_dir(path, 0, NULL);
    if(dir_size < 0) return false;
 
    fs_dir_entry_t *dir_entries = malloc(dir_size*sizeof(fs_dir_entry_t));
-   int read_count = read_dir(path, dir_entries, dir_size);
+   int read_count = read_dir(path, dir_size, dir_entries);
    int size = min(read_count, dir_size);
 
    int w = create_window(320, 180);
@@ -205,7 +205,9 @@ bool load_folder(char *path) {
    return true;
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
    close_window(-1);
 
    folder_icon = dialog_load_icon("/bmp/folder20.bmp", &folder_w, &folder_h);

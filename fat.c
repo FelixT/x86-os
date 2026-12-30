@@ -106,7 +106,7 @@ void fat_to_fs_filename(fat_dir_t *item, char out[FS_MAX_FILENAME]) {
       snprintf(out, FS_MAX_FILENAME, "%s", fileName);
 }
 
-static bool fat_entry_matches_filename(fat_dir_t *fat_dir, char *filename) {   
+bool fat_entry_matches_filename(fat_dir_t *fat_dir, char *filename) {
    char fmt_filename[11];
    if(!fat_format_filename(filename, fmt_filename))
       return false;

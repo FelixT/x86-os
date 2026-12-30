@@ -155,12 +155,14 @@ void msg_func(handle_t conn_h, uint32_t flags) {
    end_subroutine();
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
    set_window_title("msgr");
    wm_override(WM_CHECKCMD, &checkcmd, -1);
    override_msg(&msg_func);
 
    while(true) { snooze(); }
 
-   exit(0);
+   return 0;
 }

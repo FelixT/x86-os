@@ -14,7 +14,9 @@ static void callback(char *str) {
    show();
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
    set_window_title("Prog5");
 
    show();

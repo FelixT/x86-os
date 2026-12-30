@@ -15,7 +15,10 @@ void resize() {
    end_subroutine();
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
+
    set_window_size(160, 42, -1);
    set_window_position(get_surface_w(-2).width - 162, 10, -1);
    set_window_title("Clock");

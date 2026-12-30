@@ -113,7 +113,6 @@ process_t *create_process(uint32_t entry, uint32_t size, bool privileged) {
    for(int i = 0; i < PROCESS_MAX_KOBJ; i++)
       process->kobj[i] = NULL;
    process->kobj_count = 0;
-   strcpy(process->working_dir, "/sys");
    strcpy(process->exe_path, "");
    process->no_threads = 0;
    for(int i = 0; i < MAX_TASK_THREADS; i++)
@@ -625,11 +624,20 @@ int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle
       }
    }
 
-   handle_t new_root = -1;
+   handle_t new_root;
    if(root.handle != -1) {
       new_root = process_copy_kobj(parent, task->process, root.handle, root.rights);
       if(new_root < 0) {
          debug_printf("process_spawn_elf: failed to copy root handle\n");
+         task_abort_setup(index);
+         kfree(new_handles);
+         return -1;
+      }
+   } else {
+      // create root dir at /
+      new_root = fs_open_root(task->process, FS_RIGHTS_RW);
+      if(new_root < 0) {
+         debug_printf("process_spawn_elf: failed to create root handle\n");
          task_abort_setup(index);
          kfree(new_handles);
          return -1;
@@ -643,9 +651,6 @@ int process_spawn_elf(uint8_t *prog, int size, int argc, char **args, int handle
       task_abort_setup(index);
       return -1;
    }
-
-   if(flags & LAUNCH_INHERIT_CWD)
-      strcpy(task->process->working_dir, parent->working_dir);
 
    return index;
 }
@@ -1328,7 +1333,7 @@ void free_launch_args(char **args, int argc) {
    kfree(args);
 }
 
-int current_servicing_task = -1;
+process_t *current_servicing_process = NULL;
 
 bool task_addr_demand_paged(process_t *process, uint32_t addr) {
    vm_region_t *region = process_find_vm(process, addr);
@@ -1463,51 +1468,59 @@ int task_validate_maxsize(process_t *process, void *mem, int max, bool rw) {
 }
 
 // copy up to size bytes to task - checks mapped size
-int copy_to_task(int task, void *dest, void *src, size_t size) {
-   if(task < 0) { // kernel owned buffer
+int copy_to_process(process_t *process, void *dest, void *src, size_t size) {
+   if(!process) { // kernel owned buffer
       memcpy(dest, src, size);
       return size;
    }
    
-   task_state_t *task_state = &gettasks()[task];
-   int maxsize = task_validate_maxsize(task_state->process, dest, size, 1);
+   int maxsize = task_validate_maxsize(process, dest, size, 1);
    if(maxsize < 0 || (size > 0 && maxsize == 0)) return -1; // invalid buffer/size
-   maxsize = task_prefault(task_state->process, dest, maxsize);
+   maxsize = task_prefault(process, dest, maxsize);
    if(size > 0 && maxsize == 0) return -1; // out of memory
 
-   int prev = current_servicing_task;
-   current_servicing_task = task;
+   process_t *prev = current_servicing_process;
+   current_servicing_process = process;
    page_dir_entry_t *old_dir = page_get_current();
-   page_dir_entry_t *task_dir = task_state->process->page_dir;
+   page_dir_entry_t *task_dir = process->page_dir;
    bool swapped = task_dir != old_dir;
    if(swapped) swap_pagedir(task_dir);
    memcpy(dest, src, maxsize);
    if(swapped) swap_pagedir(old_dir);
-   current_servicing_task = prev;
+   current_servicing_process = prev;
    return maxsize;
 }
 
+int copy_to_task(int task, void *dest, void *src, size_t size) {
+   process_t *process = task < 0 ? NULL : gettasks()[task].process;
+   return copy_to_process(process, dest, src, size);
+}
+
 // copy up to size bytes from task - checks mapped size
-int copy_from_task(int task, void *dest, void *src, size_t size) {
-   if(task < 0) { // kernel owned buffer
+int copy_from_process(process_t *process, void *dest, void *src, size_t size) {
+   if(!process) { // kernel owned buffer
       memcpy(dest, src, size);
       return size;
    }
 
-   task_state_t *task_state = &gettasks()[task];
-   int maxsize = task_validate_maxsize(task_state->process, src, size, 0);
+   int maxsize = task_validate_maxsize(process, src, size, 0);
    if(maxsize < 0 || (size > 0 && maxsize == 0)) return -1; // invalid buffer/size
 
-   int prev = current_servicing_task;
-   current_servicing_task = task;
+   process_t *prev = current_servicing_process;
+   current_servicing_process = process;
    page_dir_entry_t *old_dir = page_get_current();
-   page_dir_entry_t *task_dir = task_state->process->page_dir;
+   page_dir_entry_t *task_dir = process->page_dir;
    bool swapped = task_dir != old_dir;
    if(swapped) swap_pagedir(task_dir);
    memcpy(dest, src, maxsize);
    if(swapped) swap_pagedir(old_dir);
-   current_servicing_task = prev;
+   current_servicing_process = prev;
    return maxsize;
+}
+
+int copy_from_task(int task, void *dest, void *src, size_t size) {
+   process_t *process = task < 0 ? NULL : gettasks()[task].process;
+   return copy_from_process(process, dest, src, size);
 }
 
 kobj_ref_t *process_get_kobj(process_t *process, kobj_handle_t h) {

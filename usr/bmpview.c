@@ -782,7 +782,7 @@ void toggle_transparent(wo_t *wo, int index, int window) {
    ui_redraw(dialog->ui);
 }
 
-void _start(int argc, char **args) {
+int main(int argc, char **args) {
    wm_override(WM_DRAW, 0, -1);
    surface = get_surface();
    width = get_width();
@@ -796,20 +796,8 @@ void _start(int argc, char **args) {
       exit(1);
    dialog_set_title(dialog, "BMP Viewer");
 
-   if(argc == 2) {
-      if(*args[1] != '\0') {
-         if(args[1][0] != '/') {
-            // relative path
-            getwd(path);
-            if(!strequ(path, "/"))
-               strcat(path, "/");
-            strcat(path, args[1]);
-         } else {
-            // absolute path
-            strcpy(path, args[1]);
-         }
-      }
-      
+   if(argc == 2 && *args[1] != '\0') {
+      strcpy(path, args[1]);
       load_img();
    } else {
       // no file provided

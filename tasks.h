@@ -99,7 +99,6 @@ typedef struct process_t {
    uint32_t vmem_start; // virtual address where program is loaded
    uint32_t vmem_end;
    page_dir_entry_t *page_dir;
-   char working_dir[256]; // current working directory
    char exe_path[256]; // location of executable
    kobj_inst_t *obj_inst; // lazy allocated instance to process_obj_t kobj inst, shared between all process handles
 
@@ -236,6 +235,8 @@ bool task_demand_map(process_t *process, uint32_t addr);
 
 int copy_to_task(int task, void *dest, void *src, size_t size);
 int copy_from_task(int task, void *dest, void *src, size_t size);
+int copy_to_process(process_t *process, void *dest, void *src, size_t size);
+int copy_from_process(process_t *process, void *dest, void *src, size_t size);
 
 kobj_handle_t process_acquire_kobj(process_t *process, kobj_inst_t *kobj_inst, uint32_t rights);
 kobj_ref_t *process_get_kobj(process_t *process, kobj_handle_t h);

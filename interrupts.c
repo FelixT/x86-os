@@ -346,19 +346,16 @@ void crash_task(int int_no, registers_t *regs, int task) {
       switch_task(regs, false);
 }
 
-extern int current_servicing_task;
+extern process_t *current_servicing_process;
 
-static task_state_t *page_fault_task() {
-   if(current_servicing_task != -1)
-      return &gettasks()[current_servicing_task];
-   return get_current_task_state();
+static process_t *page_fault_process() {
+   return current_servicing_process ? current_servicing_process : get_current_process();
 }
 
 // returns true if handled via demand paging
 static bool page_fault_handle() {
    uint32_t addr = read_cr2();
-   task_state_t *task = page_fault_task();
-   process_t *process = task->process;
+   process_t *process = page_fault_process();
    if(!process) return false;
    // check if within heap
    if(task_addr_demand_paged(process, addr))
@@ -369,10 +366,9 @@ static bool page_fault_handle() {
 // not within heap, show error
 static void page_fault_error(registers_t *regs) {
    uint32_t addr = read_cr2();
-   task_state_t *task = page_fault_task();
-   process_t *process = task->process;
+   process_t *process = page_fault_process();
    if(!process) return;
-   page_dir_entry_t *dir = task->process->page_dir;
+   page_dir_entry_t *dir = process->page_dir;
 
    if(dir != page_get_current()) {
       debug_printf("int 14 - task page directory isn't current...\n");
@@ -418,7 +414,6 @@ static void page_fault_error(registers_t *regs) {
    }
 
    debug_printf("\nHeap 0x%h - 0x%h\n", process->heap_start, process->heap_end);
-   debug_printf("Stack 0x%h - 0x%h\n", task->v_stack_start+0x1000, task->v_stack_start+TASK_STACK_SIZE);
 }
 
 typedef enum {
@@ -550,7 +545,7 @@ void err_exception_handler(int int_no, registers_t *regs) {
    if(get_current_task() < 0) { // early in boot
       debug_printf("Exception %i with task %i\n", int_no, get_current_task());
       if(int_no == 14)
-         debug_printf("Page fault at address 0x%h\n", read_cr2());
+         debug_printf("Page fault at address 0x%h, eip 0x%h\n", read_cr2(), regs->eip);
       kernel_panic();
       return;
    }
@@ -614,8 +609,8 @@ void err_exception_handler(int int_no, registers_t *regs) {
       window_writestr(" (FATAL)\n", gui_rgb16(255, 100, 100), 0);
 
       debug_printf("current_task: %i\n", get_current_task());
-      if(current_servicing_task != -1)
-         debug_printf("Exception occurred while servicing task %i\n", current_servicing_task);
+      if(current_servicing_process)
+         debug_printf("Exception occurred while servicing process uid %u\n", current_servicing_process->uid);
 
       kernel_panic(); // any exception in the kernel panics
    }

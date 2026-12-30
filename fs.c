@@ -54,13 +54,6 @@ kobj_ref_t *fs_get_ref(process_t *process, handle_t h, uint32_t rights) {
 
 // get nav from handle
 static bool fs_get_dir_nav(process_t *process, handle_t h, uint32_t rights, fs_dir_nav_t *nav, uint32_t *dir_rights) {
-   // (currently) handle -1 means root
-   if(h == -1) {
-      nav->first_cluster = 0;
-      if(dir_rights) *dir_rights = KOBJ_RIGHT_SAME;
-      return true;
-   }
-
    kobj_ref_t *ref = fs_get_ref(process, h, rights);
    if(!ref) return false;
    fs_file_t *file = ref->inst->data;
@@ -275,7 +268,7 @@ kobj_handle_t fs_open(process_t *process, kobj_handle_t parent_dir_h, char *path
       return -1; // truncate without write is invalid
 
    // terms handled separately
-   if(parent_dir_h == -1 && fs_is_term_path(path)) {
+   if(fs_is_term_path(path)) {
       fs_file_t *file = fs_open_term(process, path, &rights);
       if(!file) return -1;
       return fs_file_handle(process, file, rights);
@@ -297,6 +290,18 @@ kobj_handle_t fs_open(process_t *process, kobj_handle_t parent_dir_h, char *path
    kmutex_unlock(&fs_mutex);
    if(!file) return -1;
 
+   return fs_file_handle(process, file, rights);
+}
+
+// open real root (/) handle for process
+kobj_handle_t fs_open_root(process_t *process, uint32_t rights) {
+   fs_dir_nav_t nav = {.first_cluster = 0};
+   kmutex_lock(&fs_mutex);
+   fs_file_t *file = fs_open_locked(&nav, "/", 0);
+   if(file)
+      fs_add_to_open(file);
+   kmutex_unlock(&fs_mutex);
+   if(!file) return -1;
    return fs_file_handle(process, file, rights);
 }
 
@@ -351,16 +356,14 @@ static fs_dir_entry_t fs_get_dir_entry(fat_dir_t *item) {
    return entry;
 }
 
-static int fs_read_dir_locked(char *path, fs_dir_entry_t *entries, int max, int task) {
-   uint16_t cluster = 0; // root
-   if(!strequ(path, "/") && !strequ(path, "")) {
-      fat_dir_t dir;
-      if(!fat_parse_path(path, true, &dir))
-         return -1; // not found
-      if(!(dir.attributes & 0x10))
-         return 0; // not a dir
-      cluster = dir.firstClusterNo;
-   }
+static int fs_read_dir_locked(process_t *process, fs_dir_nav_t *nav, char *path, int max, fs_dir_entry_t *entries) {
+   // empty path or "/" resolves to the nav dir itself
+   fat_dir_t dir;
+   if(!fat_parse_path_rel(nav->first_cluster, path, true, NULL, &dir))
+      return -1; // not found
+   if(!(dir.attributes & 0x10))
+      return 0; // not a dir
+   uint16_t cluster = dir.firstClusterNo;
 
    uint32_t bytes;
    fat_dir_t *items = fat_read_dir(cluster, &bytes);
@@ -376,7 +379,7 @@ static int fs_read_dir_locked(char *path, fs_dir_entry_t *entries, int max, int 
       if(items[i].filename[0] == 0xE5) continue; // deleted entry
       if(total < max) {
          fs_dir_entry_t entry = fs_get_dir_entry(&items[i]);
-         if(copy_to_task(task, &entries[total], &entry, sizeof(entry)) != sizeof(entry)) {
+         if(copy_to_process(process, &entries[total], &entry, sizeof(entry)) != sizeof(entry)) {
             total = -1; // bad buffer
             break;
          }
@@ -389,10 +392,13 @@ static int fs_read_dir_locked(char *path, fs_dir_entry_t *entries, int max, int 
 }
 
 // returns total entries in directory or -1 for error
-int fs_read_dir(char *path, fs_dir_entry_t *entries, int max, int task) {
-   if(path == NULL || strlen(path) > 255 || max < 0) return -1;
+int fs_read_dir(process_t *process, handle_t parent_dir_h, char *path, int max, fs_dir_entry_t *entries) {
+   if(path == NULL || strlen(path) >= MAX_PATH || max < 0) return -1;
+   fs_dir_nav_t nav;
+   if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_READ, &nav, NULL))
+      return -1;
    kmutex_lock(&fs_mutex);
-   int result = fs_read_dir_locked(path, entries, max, task);
+   int result = fs_read_dir_locked(process, &nav, path, max, entries);
    kmutex_unlock(&fs_mutex);
    return result;
 }
@@ -696,21 +702,38 @@ bool fs_rmdir(process_t *process, handle_t parent_dir_h, char *path) {
    return success;
 }
 
-bool fs_rename(fs_file_t *file, char *newname) {
-   if(strlen(newname) == 0 || strlen(newname) > 12) {
+// apply rename for all opened files
+static void fs_rename_open(int parent, fat_dir_t *old_entry, char *newname) {
+   for(fs_file_t *cur = open_files; cur; cur = cur->next) {
+      if(cur->data && (int)cur->data->parent_dir_cluster == parent
+         && fat_entry_matches_filename(old_entry, cur->filename))
+         strcpy(cur->filename, newname);
+   }
+}
+
+bool fs_rename(process_t *process, handle_t parent_dir_h, char *path, char *newname) {
+   if(path == NULL || strlen(path) == 0 || strlen(path) > 255) return false;
+   if(strlen(newname) == 0 || strlen(newname) >= FS_MAX_FILENAME) {
       debug_printf("FS: invalid new name '%s'\n", newname);
       return false;
    }
-   if(file->type != FS_TYPE_FILE && file->type != FS_TYPE_DIR)
+
+   fs_dir_nav_t nav;
+   if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav, NULL))
       return false;
 
    strtolower(newname);
 
    kmutex_lock(&fs_mutex);
-   bool success = fat_rename(file->data->parent_dir_cluster, file->filename, newname);
-   kmutex_unlock(&fs_mutex);
+   int parent;
+   char name[FS_MAX_FILENAME];
+   fat_dir_t entry;
+   bool success = fs_resolve_parent(&nav, path, &parent, name)
+               && fat_find_in_dir(parent, name, &entry)
+               && fat_rename(parent, name, newname);
    if(success)
-      strcpy(file->filename, newname);
+      fs_rename_open(parent, &entry, newname);
+   kmutex_unlock(&fs_mutex);
    return success;
 }
 

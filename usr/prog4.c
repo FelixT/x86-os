@@ -35,16 +35,18 @@ void click_callback(wo_t *wo, int window) {
     queue_event(&timer_callback, 6, NULL);
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
     dialog = get_dialog(get_free_dialog());
     if(!dialog_init(dialog, -1))
-        exit(1);
+        return 1;
     dialog_set_title(dialog, "Prog4");
 
     FILE *f = fopen("/bmp/file20.bmp", "r");
     if(!f) {
         write_str("File icon not found\n");
-        exit(0);
+        return 1;
     }
 
     int size = fsize(fileno(f));
@@ -56,7 +58,7 @@ void _start() {
 
     if(read <= 0) {
         write_str("Couldn't read file\n");
-        exit(0);
+        return 1;
     }
 
     clear();
@@ -72,6 +74,5 @@ void _start() {
    while(1 == 1) {
     asm volatile("nop");
    }
-   exit(0);
-
+   return 0;
 }

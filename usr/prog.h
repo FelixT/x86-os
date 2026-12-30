@@ -8,6 +8,9 @@
 #include "../surface_t.h"
 #include "../lib/api.h"
 
+// crt0 externs
+extern handle_t get_root() __attribute__((weak));
+
 static inline uint16_t rgb16(uint8_t r, uint8_t g, uint8_t b) {
    // 5r 6g 5b
    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
@@ -199,7 +202,8 @@ static inline bool mkdirat(handle_t dir, char *path) {
 }
 
 static inline bool mkdir(char *path) {
-   return mkdirat(-1, path);
+   if(!get_root) return false;
+   return mkdirat(get_root(), path);
 }
 
 static inline bool unlinkat(handle_t dir, char *path) {
@@ -216,7 +220,8 @@ static inline bool unlinkat(handle_t dir, char *path) {
 }
 
 static inline bool unlink(char *path) {
-   return unlinkat(-1, path);
+   if(!get_root) return false;
+   return unlinkat(get_root(), path);
 }
 
 static inline bool rmdirat(handle_t fd, char *path) {
@@ -233,7 +238,8 @@ static inline bool rmdirat(handle_t fd, char *path) {
 }
 
 static inline bool rmdir(char *path) {
-   return rmdirat(-1, path);
+   if(!get_root) return false;
+   return rmdirat(get_root(), path);
 }
 
 static inline int seek(handle_t fd, int offset, int type) {
@@ -297,20 +303,26 @@ typedef struct {
 
 // count = max entries to read (0 allowed)
 // returns -1 on fail, dir size otherwise
-static inline int read_dir(char *path, fs_dir_entry_t *entries, int count) {
+static inline int read_dir_at(handle_t dir, char *path, int count, fs_dir_entry_t *entries) {
    int result;
 
    asm volatile (
       "int $0x30"
       : "=b" (result)
       : "a" (API_READ_DIR),
-      "b" ((uint32_t)path),
-      "c" (count),
-      "d" ((uint32_t)entries)
+      "b" (dir),
+      "c" ((uint32_t)path),
+      "d" (count),
+      "S" ((uint32_t)entries)
       : "cc", "memory"
    );
 
    return result;
+}
+
+static inline int read_dir(char *path, int count, fs_dir_entry_t *entries) {
+   if(!get_root) return -1;
+   return read_dir_at(get_root(), path, count, entries);
 }
 
 static inline void debug_write_str(char *str) {
@@ -427,24 +439,6 @@ static inline void set_window_title(char *title) {
    set_window_title_w(-1, title);
 }
 
-static inline void chdir(char *path) {
-   asm volatile (
-      "int $0x30;"
-      :: "a" (API_SET_WORKING_DIR),
-      "b" ((uint32_t)path)
-      : "cc", "memory"
-   );
-}
-
-static inline void getwd(char *buf) {
-   asm volatile (
-      "int $0x30;"
-      :: "a" (API_GET_WORKING_DIR),
-      "b" ((uint32_t)buf)
-      : "cc", "memory"
-   );
-}
-
 static inline handle_t openat(handle_t dir, char *path, uint32_t rights, uint32_t flags) {
    handle_t fd;
    asm volatile (
@@ -461,7 +455,8 @@ static inline handle_t openat(handle_t dir, char *path, uint32_t rights, uint32_
 }
 
 static inline handle_t open(char *path, uint32_t rights, uint32_t flags) {
-   return openat(-1, path, rights, flags);
+   if(!get_root) return -1;
+   return openat(get_root(), path, rights, flags);
 }
 
 static inline int fsize(handle_t fd) {
@@ -489,7 +484,7 @@ static inline int read(handle_t fd, char *buf, size_t count) {
    return c;
 }
 
-static inline int write(int fd, char *buf, size_t count) {
+static inline int write(handle_t fd, char *buf, size_t count) {
    int c;
    asm volatile (
       "int $0x30"
@@ -503,7 +498,7 @@ static inline int write(int fd, char *buf, size_t count) {
    return c;
 }
 
-static inline int close(int fd) {
+static inline int close(handle_t fd) {
    int r;
    asm volatile(
       "int $0x30"
@@ -515,24 +510,31 @@ static inline int close(int fd) {
    return r;
 }
 
-static inline bool rename(handle_t file, char *newname) {
+static inline bool renameat(handle_t dir, char *path, char *newname) {
    int success;
    asm volatile (
       "int $0x30"
       : "=b" (success)
       : "a" (API_RENAME),
-      "b" (file),
-      "c" ((uint32_t)newname)
+      "b" (dir),
+      "c" ((uint32_t)path),
+      "d" ((uint32_t)newname)
       : "cc", "memory"
    );
    return (bool)success;
 }
 
-static inline uint32_t launch_task(char *path, int argc, char **args, handle_t root, bool copy, bool paused, handle_t *h) {
+static inline bool rename(char *path, char *newname) {
+   if(!get_root) return false;
+   return renameat(get_root(), path, newname);
+}
+
+static inline uint32_t launch_task(char *path, int argc, char **args, bool copy, bool paused, handle_t *h) {
+   if(!get_root) return -1;
    handle_t file_h = open(path, FS_RIGHTS_R, 0);
    if(file_h < 0) return -1;
-   uint32_t flags =  (paused ? LAUNCH_PAUSED : 0) | (h ? LAUNCH_HANDLE : 0) | (copy ? LAUNCH_INHERIT_CWD|LAUNCH_NO_WINDOW : 0);
-   msg_handle_t root_msg = {.handle = root, .rights = FS_RIGHTS_RW};
+   uint32_t flags =  (paused ? LAUNCH_PAUSED : 0) | (h ? LAUNCH_HANDLE : 0) | (copy ? LAUNCH_NO_WINDOW : 0);
+   msg_handle_t root_msg = {.handle = get_root(), .rights = KOBJ_RIGHT_SAME, .flags = 0};
    api_launch_info_t info = {.h = file_h, .argc = argc, .args = args, .flags = flags, .handle_count = 0, .stdio_handles = STDIO_ALL_DEFAULT, .root = root_msg};
    for(int i = 0; copy && i < 3; i++)
       info.stdio_handles[i] = STDIO_INHERIT;
@@ -615,13 +617,16 @@ static inline void set_window_size(int width, int height, int w) {
    );
 }
 
-static inline void focus_process(uint32_t pid) {
+static inline bool focus_process(uint32_t pid) {
+   bool success;
    asm volatile (
       "int $0x30"
-      :: "a" (API_FOCUS_PROCESS),
+      : "=b" (success)
+      : "a" (API_FOCUS_PROCESS),
       "b" (pid)
       : "cc", "memory"
    );
+   return success;
 }
 
 static inline void set_window_position(int x, int y, int window) {

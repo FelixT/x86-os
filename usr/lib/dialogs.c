@@ -737,12 +737,12 @@ void dialog_filepicker_show_dir(dialog_t *dialog) {
       dialog->dir_entries = NULL;
    }
    
-   int file_count = read_dir(path, NULL, 0);
+   int file_count = read_dir(path, 0, NULL);
    bool failed = file_count < 0;
    fs_dir_entry_t *entries;
    if(!failed) {
       entries = malloc(file_count * sizeof(fs_dir_entry_t));
-      int read = read_dir(path, entries, file_count);
+      int read = read_dir(path, file_count, entries);
       failed = read < 0;
       if(failed)
          free(entries);

@@ -192,7 +192,7 @@ void search_callback(wo_t *input, int window) {
    uint32_t addr = hextouint(txt);
 
    int found = -1;
-   char *curfilename;
+   char *curfilename = "<unknown>";
    int menu_i = 0;
    for(int i = 0; i < num_symbols; i++) {
       Elf32_Sym *sym = &symbols[i];
@@ -225,11 +225,11 @@ void search_callback(wo_t *input, int window) {
    }
 }
 
-void _start(int argc, char **args) {
+int main(int argc, char **args) {
    int index = get_free_dialog();
    dialog = get_dialog(index);
    if(!dialog_init(dialog, -1))
-      exit(1);
+      return 1;
    dialog_set_title(dialog, "CrashManager");
 
    menu = create_menu(5, 5, 345, 215);

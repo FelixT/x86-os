@@ -177,12 +177,12 @@ void server_main() {
    char *childargs[1];
    childargs[0] = malloc(strlen("child")+1);
    strcpy(childargs[0], "child");
-   int t = launch_task("/sys/prog9.elf", 1, childargs, -1, false, false, NULL);
+   int t = launch_task("/sys/prog9.elf", 1, childargs, false, false, NULL);
    if(t < 0) {
       printf("child process launch failed\n");
    }
    strcpy(childargs[0], "sync");
-   t = launch_task("/sys/prog9.elf", 1, childargs, -1, false, false, NULL);
+   t = launch_task("/sys/prog9.elf", 1, childargs, false, false, NULL);
    if(t < 0) {
       printf("sync process launch failed\n");
    }
@@ -286,7 +286,7 @@ void sync_main() {
    }
 }
 
-void _start(int argc, char **args) {
+int main(int argc, char **args) {
    if(argc > 0 && strequ(args[0], "sync")) {
       sync_main();
    }

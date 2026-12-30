@@ -1,13 +1,14 @@
 #!/bin/bash
 
 export GCC="i686-elf-gcc"
-export FLAGS="-ffreestanding -nostartfiles -nostdlib -mgeneral-regs-only -Wall -Wextra -fno-pic -fno-PIC -no-pie"
+export FLAGS="-O2 -ffreestanding -nostartfiles -nostdlib -Wall -Wextra -fno-pic -fno-PIC -no-pie"
 
 # userland programs
 
 # elf binaries
 
 # c libs
+$GCC -c usr/lib/crt0.c -O2 $FLAGS -o o/lib/crt0.o
 $GCC -c usr/lib/stdio.c -O2 $FLAGS -o o/lib/stdio.o
 $GCC -c usr/lib/stdlib.c -O2 $FLAGS -o o/lib/stdlib.o
 $GCC -c usr/lib/map.c $FLAGS -o o/lib/map.o
@@ -17,8 +18,8 @@ $GCC -c usr/lib/draw.c -O2 $FLAGS -o o/lib/drawusr.o
 
 bash usr/lib/ui/make.sh
 
-export STD_LIB="o/lib/stdio.o o/lib/stdlib.o o/lib/string.o"
-export UI_LIB="o/lib/stdio.o o/lib/stdlib.o o/lib/drawusr.o o/lib/string.o o/lib/wo.o o/lib/ui_mgr.o o/lib/ui_input.o o/lib/ui_label.o o/lib/ui_button.o o/lib/ui_canvas.o o/lib/ui_grid.o o/lib/ui_groupbox.o o/lib/ui_menu.o o/lib/ui_image.o o/lib/ui_checkbox.o o/lib/ui_textarea.o"
+export STD_LIB=" o/lib/crt0.o o/lib/stdio.o o/lib/stdlib.o o/lib/string.o"
+export UI_LIB="$STD_LIB o/lib/drawusr.o o/lib/wo.o o/lib/ui_mgr.o o/lib/ui_input.o o/lib/ui_label.o o/lib/ui_button.o o/lib/ui_canvas.o o/lib/ui_grid.o o/lib/ui_groupbox.o o/lib/ui_menu.o o/lib/ui_image.o o/lib/ui_checkbox.o o/lib/ui_textarea.o"
 export DIALOGS_LIB="$UI_LIB o/lib/dialogs.o o/lib/sort.o o/lib/map.o"
 
 # c progs
@@ -27,22 +28,22 @@ $GCC $FLAGS usr/prog4.c -o o/prog4.elf $DIALOGS_LIB
 $GCC $FLAGS usr/files.c -o o/files.elf $DIALOGS_LIB
 $GCC $FLAGS usr/bmpview.c -o o/bmpview.elf $DIALOGS_LIB
 $GCC $FLAGS usr/text.c -o o/text.elf $DIALOGS_LIB
-$GCC $FLAGS usr/term.c -o o/term.elf o/lib/string.o o/lib/stdio.o o/lib/sort.o o/lib/stdlib.o 
-$GCC $FLAGS usr/calc.c -o o/calc.elf o/lib/string.o o/lib/stdlib.o 
+$GCC $FLAGS usr/term.c -o o/term.elf $STD_LIB o/lib/sort.o
+$GCC $FLAGS usr/calc.c -o o/calc.elf $STD_LIB
 $GCC $FLAGS usr/interp.c -o o/interp.elf $DIALOGS_LIB
 $GCC $FLAGS usr/prog5.c -o o/prog5.elf $DIALOGS_LIB
 $GCC $FLAGS usr/prog6.c -o o/prog6.elf $UI_LIB
-$GCC $FLAGS usr/prog7.c -o o/prog7.elf o/lib/stdlib.o 
-$GCC $FLAGS usr/prog8.c -o o/prog8.elf o/lib/string.o o/lib/stdio.o o/lib/stdlib.o
-$GCC $FLAGS usr/prog9.c -o o/prog9.elf o/lib/string.o o/lib/stdio.o o/lib/stdlib.o
-$GCC -g -O2 $FLAGS usr/settings.c -o o/settings.elf $DIALOGS_LIB
-$GCC -O2 $FLAGS usr/taskmgr.c -o o/taskmgr.elf $DIALOGS_LIB
-$GCC -O2 $FLAGS usr/apps.c -o o/apps.elf o/lib/sort.o $UI_LIB
+$GCC $FLAGS usr/prog7.c -o o/prog7.elf $STD_LIB
+$GCC $FLAGS usr/prog8.c -o o/prog8.elf $STD_LIB
+$GCC $FLAGS usr/prog9.c -o o/prog9.elf $STD_LIB
+$GCC $FLAGS usr/settings.c -o o/settings.elf $DIALOGS_LIB
+$GCC $FLAGS usr/taskmgr.c -o o/taskmgr.elf $DIALOGS_LIB
+$GCC $FLAGS usr/apps.c -o o/apps.elf o/lib/sort.o $UI_LIB
 $GCC $FLAGS usr/debug.c -o o/debug.elf $DIALOGS_LIB
 $GCC $FLAGS usr/about.c -o o/about.elf $UI_LIB
 $GCC $FLAGS usr/clock.c -o o/clock.elf $UI_LIB
-$GCC $FLAGS usr/test.c -o o/test.elf o/lib/string.o o/lib/stdio.o o/lib/stdlib.o
-$GCC $FLAGS usr/msgr.c -o o/msgr.elf o/lib/string.o o/lib/stdio.o o/lib/stdlib.o
+$GCC $FLAGS usr/test.c -o o/test.elf $STD_LIB
+$GCC $FLAGS usr/msgr.c -o o/msgr.elf $STD_LIB
 $GCC $FLAGS usr/desktop.c -o o/desktop.elf $DIALOGS_LIB
 
 # copy programs to fs

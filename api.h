@@ -23,8 +23,6 @@ void api_clear_window(registers_t *regs);
 void api_queue_event(registers_t *regs);
 void api_launch_task(registers_t *regs);
 void api_set_window_title(registers_t *regs);
-void api_set_working_dir(registers_t *regs);
-void api_get_working_dir(registers_t *regs);
 void api_read(registers_t *regs);
 void api_debug_write_str(registers_t *regs);
 void api_sbrk(registers_t *regs);

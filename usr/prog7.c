@@ -5,24 +5,24 @@
 // futex shared between thread1&2
 volatile uint32_t flag = 0;
 
-void process() {
+int process() {
    // second process
    write_str("Process launched\n");
    handle_t conn_h;
    int r = port_connect("/prog7", &conn_h);
    if(r < 0)
-      exit(1);
+      return 1;
    uint8_t buf = 0;
    msg_send_t send_msg = {.buffer = &buf, .size = 1, .handles = NULL, .handle_count = 0};
    handle_t handles[1];
    msg_recv_t recv_msg = {.buffer = NULL, .buffer_size = 0, .handles = handles, .handle_count = 1};
    r = msg_sync_send_obj(conn_h, &send_msg, &recv_msg);
    if(r < 0)
-      exit(1);
+      return 1;
    
    uint32_t *futex = map(handles[0], 0);
    if(!futex)
-      exit(1);
+      return 1;
 
    while(true) {
       while(*futex == 0)
@@ -31,7 +31,7 @@ void process() {
       *futex = 0;
    }
 
-   exit(0);
+   return 0;
 }
 
 void thread() {
@@ -53,16 +53,16 @@ void thread2() {
    }
 }
 
-void _start(int argc, char **args) {
+int main(int argc, char **args) {
    (void)args;
    if(argc > 0) {
-      process();
-      exit(0);
+      return process();
    }
 
    char *new_args[1] = {"child"};
    handle_t prog_h;
-   launch_task("/sys/prog7.elf", 1, new_args, -1, true, true, &prog_h);
+   if(launch_task("/sys/prog7.elf", 1, new_args, true, true, &prog_h) == (uint32_t)-1)
+      return 1;
 
    set_window_title("Prog7");
    create_thread(&thread);
@@ -70,21 +70,21 @@ void _start(int argc, char **args) {
 
    handle_t h = shared_create(sizeof(uint32_t));
    if(h < 0)
-      exit(1);
+      return 1;
 
    uint32_t *futex = map(h, 0);
    if(!futex)
-      exit(1);
+      return 1;
 
    *futex = 0;
 
    handle_t port_h;
    int r = create_port("/prog7", false, &port_h);
    if(r < 0)
-      exit(1);
+      return 1;
    
    if(!hcontrol(prog_h, PROCESS_CTRL_UNPAUSE, 0, NULL))
-      exit(1);
+      return 1;
    hrelease(prog_h);
 
    // wait for process to send
@@ -93,14 +93,14 @@ void _start(int argc, char **args) {
    handle_t conn_h;
    r = msg_sync_receive(port_h, &buf, 1, &call_uid, &conn_h, &flags);
    if(r < 0)
-      exit(1);
+      return 1;
 
    write_str("Connected\n");
    msg_handle_t handles[1] = {MSG_HANDLE(h)};
    msg_send_t msg = {.buffer = NULL, .size = 0, .handles = handles, .handle_count = 1};
    r = msg_sync_reply_obj(conn_h, call_uid, &msg);
    if(r < 0)
-      exit(1);
+      return 1;
    
    while(true) {
       write_str("Main thread\n");
@@ -109,5 +109,5 @@ void _start(int argc, char **args) {
       sleep(1700);
    }
 
-   exit(0);
+   return 0;
 }

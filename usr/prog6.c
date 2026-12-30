@@ -110,7 +110,9 @@ void scroll(int deltaY, int offsetY, int window) {
    end_subroutine();
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
 
    set_window_title("Prog6");
 

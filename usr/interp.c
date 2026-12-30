@@ -583,7 +583,7 @@ void line_callback(char *buffer) {
    end_subroutine();
 }
 
-void _start(int argc, char **args) {
+int main(int argc, char **args) {
    memset(&state, 0, sizeof(interp_state_t));
 
    // interp window
@@ -594,7 +594,7 @@ void _start(int argc, char **args) {
    // output window
    dialog = get_dialog(get_free_dialog());
    if(!dialog_init(dialog, create_window(340, 240)))
-      exit(1);
+      return 1;
    dialog_set_title(dialog, "f3BASIC output");
    set_window_minimised(false, -1); // focus interp window
    
@@ -621,24 +621,5 @@ void _start(int argc, char **args) {
       yield();
    }
 
-   /*windowobj_t *pos = create_text_static(NULL, 150, 0, "");
-   pos->width = 100;
-
-   while(true) {
-      char buf[10];
-      inttostr(state.location, buf);
-      set_text(pos, buf);
-      
-      read(0, state.linebuf, 128);
-      strcat(state.buffer, state.linebuf);
-      strcat(state.buffer, "\n"); // use linebreak as separator
-
-      state.location += strlen(state.linebuf)+1;
-      parse_line(state.linebuf);
-
-      inttostr(state.location, buf);
-      set_text(pos, buf);
-   }*/
-
-   exit(0);
+   return 0;
 }

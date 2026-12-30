@@ -439,7 +439,6 @@ void term_cmd_taski(char *arg) {
       window_term_printf("Allocated: %i (%ikb)\n", task->process->vm_space.no_allocated, task->process->vm_space.no_allocated*PAGE_SIZE/1000);
       window_term_printf("Event queue size: %i\n", kqueue_count(&task->event_queue));
       window_term_printf("Process uid: %u, threads: %i, privileged: %i\n", process->uid, process->no_threads, process->privileged);
-      window_term_printf("Working dir: %s\n", process->working_dir);
       window_term_printf("Prog mem: 0x%h - 0x%h\n", process->vmem_start, process->vmem_end);
       window_term_printf("Heap: 0x%h - 0x%h\n", process->heap_start, process->heap_end);
       window_term_printf("Exe path: %s\n", process->exe_path);

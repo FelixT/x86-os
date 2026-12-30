@@ -50,8 +50,6 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_SET_SETTING] = &api_set_setting,
    [API_REDRAW_REGION] = &api_redraw_region,
    [API_SET_WINDOW_TITLE] = &api_set_window_title,
-   [API_SET_WORKING_DIR] = &api_set_working_dir,
-   [API_GET_WORKING_DIR] = &api_get_working_dir,
    [API_READ] = &api_read,
    [API_DEBUG_WRITE_STR] = &api_debug_write_str,
    [API_MKDIR] = &api_mkdir,
@@ -477,6 +475,11 @@ void api_launch_task(registers_t *regs) {
    memcpy(&info_copy, user_info, sizeof(api_launch_info_t));
    api_launch_info_t *info = &info_copy;
 
+   if(info->root.handle == -1 && !get_current_process()->privileged) {
+      debug_printf("api_launch_task: invalid root handle\n");
+      return;
+   }
+
    if(info->handle_count < 0 || info->handle_count > API_LAUNCH_MAX_HANDLES) {
       debug_printf("api_launch_task: max %u handles\n", API_LAUNCH_MAX_HANDLES);
       return;
@@ -598,28 +601,8 @@ void api_set_window_title(registers_t *regs) {
       menubar_draw();
 }
 
-void api_set_working_dir(registers_t *regs) {
-   // IN: ebx = path
-   char *path = (char*)regs->ebx;
-   if(api_validate_str(path, 256) < 0)
-      return;
-   strcpy(gettasks()[get_current_task()].process->working_dir, path);
-}
-
-void api_get_working_dir(registers_t *regs) {
-   // IN: ebx = size 256 buf for working dif
-   // OUT: ebx = success
-   char *buf = (char*)regs->ebx;
-   if(!api_validate_mem(buf, 256, true)) {
-      regs->ebx = 0;
-      return;
-   }
-   strcpy((char*)regs->ebx, gettasks()[get_current_task()].process->working_dir);
-   regs->ebx = 1;
-}
-
 void api_debug_write_str(registers_t *regs) {
-   if(!api_validate_str((char*)regs->ebx, API_WRITESTR_MAX_LENGTH))
+   if(api_validate_str((char*)regs->ebx, API_WRITESTR_MAX_LENGTH) < 0)
       return;
    debug_printf("t%iw%i: %s\n", get_current_task(), get_current_task_window(), regs->ebx);
 }
@@ -814,24 +797,29 @@ void api_read(registers_t *regs) {
 }
 
 void api_read_dir(registers_t *regs) {
-   // IN: ebx - char *path
-   // IN: ecx - count (max entries to read)
-   // IN: edx - fs_dir_entry_t *buffer
+   // IN: ebx - dir handle (path is relative to this)
+   // IN: ecx - rel path
+   // IN: edx - count (max entries to read)
+   // IN: esi - fs_dir_entry_t *buffer
    // OUT: ebx - total number of entries
-   char *path = (char*)regs->ebx;
-   int count = regs->ecx;
-   fs_dir_entry_t *out = (fs_dir_entry_t *)regs->edx;
-   if(count < 0 || count > 10000 || api_validate_str(path, 256) < 0) {
+   handle_t dir = regs->ebx;
+   char *usr_path = (char*)regs->ecx;
+   int count = regs->edx;
+   fs_dir_entry_t *out = (fs_dir_entry_t *)regs->esi;
+   if(count < 0 || count > 10000 || api_validate_str(usr_path, MAX_PATH) < 0) {
       regs->ebx = -1;
       return;
    }
+   char path[MAX_PATH];
+   strcpy(path, usr_path);
+
    uint32_t entries_size = sizeof(fs_dir_entry_t)*count;
    if(!api_validate_mem(out, entries_size, true)) {
       debug_printf("api_read_dir: mem at 0x%h needed to be >= %u\n", out, entries_size);
       regs->ebx = -1;
       return;
    }
-   regs->ebx = fs_read_dir(path, out, count, get_current_task());
+   regs->ebx = fs_read_dir(get_current_process(), dir, path, count, out);
 }
 
 void api_write(registers_t *regs) {
@@ -929,24 +917,21 @@ void api_rmdir(registers_t *regs) {
 }
 
 void api_rename(registers_t *regs) {
-   // IN: ebx - file handle
-   // IN: ecx - new name
+   // IN: ebx - dir handle
+   // IN: ecx - path of file/dir to rename
+   // IN: edx - new name (not a path)
    // OUT: ebx - bool success
-   handle_t file_h = regs->ebx;
-   char *usr_new_name = (char*)regs->ecx;
+   handle_t dir = regs->ebx;
+   char *usr_path = (char*)regs->ecx;
+   char *usr_new_name = (char*)regs->edx;
    regs->ebx = 0;
-   if(api_validate_str(usr_new_name, MAX_PATH) < 0)
+   if(api_validate_str(usr_path, MAX_PATH) < 0 || api_validate_str(usr_new_name, MAX_PATH) < 0)
       return;
-   char new_name[MAX_PATH];
+   char path[MAX_PATH], new_name[MAX_PATH];
+   strcpy(path, usr_path);
    strcpy(new_name, usr_new_name);
    
-   kobj_ref_t *ref = fs_get_ref(get_current_process(), file_h, KOBJ_RIGHT_WRITE);
-   if(!ref) return;
-   kobj_inst_t *inst = ref->inst;
-   kobj_add_ref(inst);
-   fs_file_t *file = ref->inst->data;
-   regs->ebx = fs_rename(file, new_name);
-   kobj_release_ref(inst);
+   regs->ebx = fs_rename(get_current_process(), dir, path, new_name);
 }
 
 void api_create_scrollbar(registers_t *regs) {
@@ -1413,7 +1398,6 @@ void api_get_tasks(registers_t *regs) {
       api_task->vmem_end = process->vmem_start;
       api_task->no_allocated = process->vm_space.no_allocated;
       api_task->privileged = process->privileged;
-      strcpy(api_task->working_dir, process->working_dir);
       strcpy(api_task->exe_path, process->exe_path);
       if(process->window > -1 && !getWindow(process->window)->closed)
          strcpy(api_task->main_window_name, getWindow(process->window)->title);

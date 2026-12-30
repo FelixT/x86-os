@@ -5,23 +5,9 @@
 #include "lib/stdlib.h"
 #include "lib/sort.h"
 
-char path[256] = "/";
+char path[MAX_PATH] = "/";
 
-void get_abs_path(char *out, char *inpath) {
-   if(inpath[0] == '/') {
-      // absolute path
-      strcpy(out, inpath);
-   } else {
-      // relative path
-      getwd(out);
-      if(!strequ(out, "/"))
-         strcat(out, "/");
-      strcat(out, inpath);
-   }
-}
-
-// same but uses path instead of getwd
-void argtofullpath(char *buf, char *arg) {
+void get_abs_path(char *buf, char *arg) {
    if(arg[0] == '/') {
       strcpy(buf, arg);
    } else {
@@ -75,7 +61,7 @@ void term_cmd_files(char *arg) {
    char **launch_args = malloc(sizeof(char*)*launch_argc);
    launch_args[0] = exe_path;
    launch_args[1] = path_arg;
-   launch_task(exe_path, launch_argc, launch_args, -1, false, false, NULL);
+   launch_task(exe_path, launch_argc, launch_args, false, false, NULL);
    free(launch_args);
 }
 
@@ -114,7 +100,7 @@ void term_cmd_font(char *arg) {
 void term_cmd_viewbmp(char *arg) {
    char **args = (char**)malloc(sizeof(char*) * 1);
    args[0] = arg;
-   launch_task("/sys/bmpview.elf", 1, args, -1, false, false, NULL);
+   launch_task("/sys/bmpview.elf", 1, args, false, false, NULL);
    free(args);
 }
 
@@ -203,21 +189,21 @@ void term_cmd_launch(char *arg, bool copy) {
       char **arglist = (char**)malloc(sizeof(char*) * 12);
       int argc = 0;
       // set path as first arg
-      argtofullpath(fullpath, patharg);
+      get_abs_path(fullpath, patharg);
       arglist[argc] = (char*)malloc(strlen(fullpath) + 1);
       strcpy(arglist[argc], fullpath);
       argc++;
       term_get_args(args, arglist, &argc);
-      launch_task(fullpath, argc, arglist, -1, copy, false, NULL);
+      launch_task(fullpath, argc, arglist, copy, false, NULL);
       for(int i = 0; i < argc; i++)
          free(arglist[i]);
       free(arglist);
    } else {
-      argtofullpath(fullpath, arg);
+      get_abs_path(fullpath, arg);
       char **arglist = (char**)malloc(sizeof(char*) * 1);
       arglist[0] = (char*)malloc(strlen(fullpath) + 1);
       strcpy(arglist[0], fullpath);
-      launch_task(fullpath, 1, arglist, -1, copy, false, NULL);
+      launch_task(fullpath, 1, arglist, copy, false, NULL);
       free(arglist[0]);
       free(arglist);
    }
@@ -233,7 +219,7 @@ void term_cmd_text(char *arg) {
       strcpy(path_arg, arg);
    args[0] = exe_path;
    args[1] = path_arg;
-   launch_task(exe_path, 2, args, -1, false, false, NULL);
+   launch_task(exe_path, 2, args, false, false, NULL);
    free(args);
 }
 
@@ -262,13 +248,13 @@ void term_cmd_ls(char *arg) {
    if(strequ(p, ""))
       p = path;
 
-   int file_count = read_dir(p, NULL, 0);
+   int file_count = read_dir(p, 0, NULL);
    if(file_count < 0) {
       printf("couldn't find dir %s\n", p);
       return;
    }
    fs_dir_entry_t *entries = malloc(file_count * sizeof(fs_dir_entry_t));
-   int read = read_dir(p, entries, file_count);
+   int read = read_dir(p, file_count, entries);
    if(read < 0) {
       free(entries);
       printf("couldn't read dir\n");
@@ -311,12 +297,14 @@ void term_cmd_ls(char *arg) {
 }
 
 void term_cmd_cd(char *arg) {
+   char newpath[MAX_PATH];
+   strcpy(newpath, path);
    if(strequ(arg, "..") || strequ(arg, "../")) {
       // go up one directory
-      int len = strlen(path);
+      int len = strlen(newpath);
       for(int i = len-1; i >= 0; i--) {
-         if(path[i] == '/') {
-            path[i] = '\0';
+         if(newpath[i] == '/') {
+            newpath[i] = '\0';
             break;
          }
       }
@@ -324,16 +312,28 @@ void term_cmd_cd(char *arg) {
       // do nothing
    } else if(arg[0] == '/') {
       // absolute path
-      strcpy(path, arg);
+      strcpy(newpath, arg);
    } else{
-      if(!strequ(path, "/"))
-         strcat(path, "/");
-      strcat(path, arg);
+      if(!strequ(newpath, "/"))
+         strcat(newpath, "/");
+      strcat(newpath, arg);
    }
-   if(strequ(path, "")) {
-      strcat(path, "/");
+   if(strequ(newpath, ""))
+      strcat(newpath, "/");
+   // check dir exists
+   handle_t dir = open(newpath, FS_RIGHTS_R, 0);
+   if(dir < 0) {
+      printf("Couldn't open %s\n", newpath);
+      return;
    }
-   chdir(path);
+   uint32_t type;
+   if(!hcontrol(dir, FS_CTRL_TYPE, 0, &type) || type != FS_TYPE_DIR) {
+      printf("Couldn't open %s\n", newpath);
+      close(dir);
+      return;
+   }
+   close(dir);
+   strcpy(path, newpath);
    printf("Changed directory to %s\n", path);
 }
 
@@ -351,10 +351,7 @@ void term_cmd_touch(char *arg) {
 }
 
 void term_cmd_pwd() {
-   char *wd = (char*)malloc(256);
-   getwd(wd);
-   printf("%s\n", wd);
-   free(wd);
+   printf("%s\n", path);
    return;
 }
 
@@ -437,16 +434,8 @@ void term_cmd_rename(char *arg) {
 
    char fullpath[256];
    get_abs_path(fullpath, path);
-   handle_t f = open(fullpath, FS_RIGHTS_W, 0);
-   if(f < 0) {
-      printf("Renaming %s failed: not found\n", fullpath);
-      return;
-   }
-
-   if(!rename(f, newname))
+   if(!rename(fullpath, newname))
       printf("Renaming '%s' to '%s' failed\n", fullpath, newname);
-
-   close(f);
 }
 
 void term_cmd_tasks() {
@@ -530,7 +519,7 @@ void term_pipe(char *arg1, char *arg2) {
    int fds[2];
    pipe(&fds[0], &fds[1]);
 
-   uint32_t flags = LAUNCH_NO_WINDOW|LAUNCH_PAUSED|LAUNCH_HANDLE|LAUNCH_INHERIT_CWD;
+   uint32_t flags = LAUNCH_NO_WINDOW|LAUNCH_PAUSED|LAUNCH_HANDLE;
 
    // launch task 1
    handle_t file1_h = open(path1, FS_RIGHTS_R, 0);
@@ -540,7 +529,7 @@ void term_pipe(char *arg1, char *arg2) {
       close(fds[1]);
       return;
    }
-   msg_handle_t root_msg = {.handle = -1};
+   msg_handle_t root_msg = {.handle = get_root(), .rights = KOBJ_RIGHT_SAME, .flags = 0};
    api_launch_info_t info1 = {.h = file1_h, .argc = argc1, .args = args1, .flags = flags, .handle_count = 0, .stdio_handles = {STDIO_INHERIT, fds[1], STDIO_INHERIT}, .root = root_msg};
    handle_t prog1_h;
    int prog1_id = launch_task_obj(info1, &prog1_h);
@@ -657,14 +646,10 @@ void checkcmd(char *buffer) {
    end_subroutine();
 }
 
-void _start(int argc, char **args) {
+int main(int argc, char **args) {
    set_window_title("User Terminal");
 
-   char *wd = (char*)malloc(256);
-   getwd(wd);
-   strcpy(path, wd);
-   free(wd);
-
+   strcpy(path, "/");
    printf("User Terminal at %s\n", path);
    redraw();
 

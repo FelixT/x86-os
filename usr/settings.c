@@ -270,7 +270,9 @@ void resize() {
    end_subroutine();
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
    set_window_size(360, 280, -1);
    
    wm_override(WM_DRAW, 0, -1);

@@ -88,7 +88,7 @@ void show_tasks() {
 void launch_task_return(char *out, int window) {
    dialog_t *dialog = dialog_from_window(window);
    dialog->active = false;
-   launch_task(out, 0, NULL, -1, false, false, NULL);
+   launch_task(out, 0, NULL, false, false, NULL);
    close_window(window);
 }
 
@@ -241,7 +241,9 @@ void keypress(uint16_t c, int w) {
    end_subroutine();
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
    int index = get_free_dialog();
    dialog = get_dialog(index);
    if(!dialog_init(dialog, -1))

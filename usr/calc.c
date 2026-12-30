@@ -2,18 +2,12 @@
 
 #include "../lib/string.h"
 #include "lib/stdlib.h"
+#include "lib/stdio.h"
 
-void printf(char *format, ...) {
-   char *buffer = (char*)malloc(512);
-   va_list args;
-   va_start(args, format);
-   vsnprintf(buffer, 512, format, args);
-   va_end(args);
-   write(1, buffer, strlen(buffer));
-   free(buffer);
-}
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
 
-void _start() {
    printf("Calc\n");
    wm_override(WM_CHECKCMD, NULL, -1);
    uint32_t start = (uint32_t)sbrk(0);
@@ -28,7 +22,7 @@ void _start() {
       buf[r] = '\0';
       if(strequ(buf, "exit")) {
          printf("Exiting\n");
-         exit(0);
+         return 0;
       }
       printf("Read string: %s\n", buf);
       int number;
@@ -40,5 +34,5 @@ void _start() {
       printf("int: %i\nhex: %h\n", number, number);
    }
 
-   exit(0);
+   return 0;
 }

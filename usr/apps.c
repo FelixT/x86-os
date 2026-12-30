@@ -33,7 +33,7 @@ void app_launch(wo_t *label) {
    strcat(path, label_data->label);
    strcat(path, ".elf");
    redraw();
-   launch_task(path, 0, NULL, -1, false, false, NULL);
+   launch_task(path, 0, NULL, false, false, NULL);
 }
 
 int sort_filename(const void *v1, const void *v2) {
@@ -216,18 +216,21 @@ void refresh() {
    end_subroutine();
 }
 
-void _start() {
+int main(int argc, char **args) {
+   (void)argc;
+   (void)args;
+
    set_window_title("Apps");
 
    current_apps_canvas = check_open_tasks();
 
    char *path = "/sys";
-   int file_count = read_dir(path, NULL, 0);
+   int file_count = read_dir(path, 0, NULL);
    bool read = file_count >= 0;
    fs_dir_entry_t *entries;
    if(read) {
       entries = malloc(sizeof(fs_dir_entry_t)*file_count);
-      int read_count = read_dir(path, entries, file_count);
+      int read_count = read_dir(path, file_count, entries);
       read = read_count >= 0;
       if(!read) free(entries);
       else if(read_count < file_count) file_count = read_count;
@@ -235,8 +238,7 @@ void _start() {
    if(!read) {
       printf("Couldn't read %s folder\n", path);
       set_window_minimised(false, -1);
-      exit(1);
-      return;
+      return 1;
    }
    sort(entries, file_count, sizeof(fs_dir_entry_t), sort_filename);
    
@@ -333,6 +335,4 @@ void _start() {
    while(true) {
       snooze();
    }
-
-   exit(0);
 }

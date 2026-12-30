@@ -68,6 +68,7 @@ int fat_resize_file(int parentCluster, char *filename, uint32_t size);
 bool fat_new_dir(int parentCluster, char *filename);
 bool fat_new_file(int parentCluster, char *filename, fat_dir_t *out_dir);
 int fat_read_file_user(uint16_t clusterNo, uint8_t *buffer, uint32_t offset, uint32_t size, int task);
+bool fat_entry_matches_filename(fat_dir_t *fat_dir, char *filename);
 bool fat_rename(int parentCluster, char *filename, char *newname);
 bool fat_delete_entry(int parentCluster, fat_dir_t entry, char *filename, bool is_dir);
 bool fat_find_dir_name(int parentCluster, int cluster, char name[FS_MAX_FILENAME]);

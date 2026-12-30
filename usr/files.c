@@ -193,7 +193,7 @@ void refresh_dir_content() {
       dir_entries = NULL;
    }
 
-   dir_size = read_dir(cur_path, NULL, 0);
+   dir_size = read_dir(cur_path, 0, NULL);
    if(dir_size < 0) {
       char buffer[500];
       sprintf(buffer, "Location '%s' not found", cur_path);
@@ -203,7 +203,7 @@ void refresh_dir_content() {
    }
 
    dir_entries = malloc(sizeof(fs_dir_entry_t)*dir_size);
-   int read = read_dir(cur_path, dir_entries, dir_size);
+   int read = read_dir(cur_path, dir_size, dir_entries);
    if(read < 0) {
       char buffer[500];
       sprintf(buffer, "Reading dir '%s' failed", cur_path);
@@ -233,7 +233,7 @@ void path_callback(wo_t *wo, int window) {
       strcat(path, "/");
    }
 
-   int size = read_dir(path, NULL, 0);
+   int size = read_dir(path, 0, NULL);
    if(size < 0) {
       char buffer[500];
       sprintf(buffer, "Location '%s' not found", path);
@@ -243,7 +243,7 @@ void path_callback(wo_t *wo, int window) {
          free(dir_entries);
       dir_size = size;
       dir_entries = malloc(sizeof(fs_dir_entry_t)*dir_size);
-      int read = read_dir(path, dir_entries, dir_size);
+      int read = read_dir(path, dir_size, dir_entries);
       if(read < 0) {
          char buffer[500];
          sprintf(buffer, "Reading dir '%s' failed", path);
@@ -357,17 +357,17 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
       if(strequ(extension, "bmp")) {
          char elfpath[] = "/sys/bmpview.elf";
          char *args[] = { elfpath, fullpath };
-         launch_task(elfpath, 2, args, -1, false, false, NULL);
+         launch_task(elfpath, 2, args, false, false, NULL);
       }
 
       if(strequ(extension, "elf")) {
-         launch_task(fullpath, 0, NULL, -1, false, false, NULL);
+         launch_task(fullpath, 0, NULL, false, false, NULL);
       }
 
       if(strequ(extension, "txt") || strequ(extension, "c") || strequ(extension, "lnk")) {
          char elfpath[] = "/sys/text.elf";
          char *args[] = { elfpath, fullpath };
-         launch_task(elfpath, 2, args, -1, false, false, NULL);
+         launch_task(elfpath, 2, args, false, false, NULL);
       }
 
       if(strequ(extension, "fon")) {
@@ -380,7 +380,7 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
       if(strequ(extension, "bsc")) {
          char elfpath[] = "/sys/interp.elf";
          char *args[] = { elfpath, fullpath };
-         launch_task(elfpath, 2, args, -1, false, false, NULL);
+         launch_task(elfpath, 2, args, false, false, NULL);
       }
    }
 
@@ -579,17 +579,10 @@ void rename_callback(char *out) {
       strcat(buffer, "/");
    strcat(buffer, entry->filename);
    debug_println("Renaming %s to %s", buffer, out);
-   handle_t f = open(buffer, FS_RIGHTS_W, 0);
-   if(f < 0) {
-      debug_println("renaming %s failed: not found\n", buffer);
-      return;
-   }
-   if(!rename(f, out)) {
+   if(!rename(buffer, out)) {
       debug_println("renaming %s failed\n", buffer);
-      close(f);
       return;
    }
-   close(f);
    // refresh
    refresh_dir_content();
    clear();
@@ -709,11 +702,11 @@ void get_full_path(char *out, int index) {
 }
 
 void rmdir_recursive(char *path) {
-   int size = read_dir(path, NULL, 0);
+   int size = read_dir(path, 0, NULL);
    if(size < 0)
       return;
    fs_dir_entry_t *entries = malloc(size*sizeof(fs_dir_entry_t));
-   int read = read_dir(path, entries, size);
+   int read = read_dir(path, size, entries);
    if(read < 0) {
       free(entries);
       return;
@@ -765,7 +758,7 @@ void delete() {
    get_full_path(path, delete_item);
    char buffer[256];
    if(entry->type == FS_TYPE_DIR) {
-      int dir_size = read_dir(path, NULL, 0);
+      int dir_size = read_dir(path, 0, NULL);
       if(dir_size < 0) return;
       debug_println("Deleting folder %s with %i items", path, dir_size - 2);
       sprintf(buffer, "Are you sure you want to delete\nfolder '%s' and its %i subitems", entry->filename, dir_size - 2);
@@ -775,7 +768,7 @@ void delete() {
    dialog_yesno("Confirm delete", buffer, &delete_confirm);
 }
 
-void _start(int argc, char **args) {
+int main(int argc, char **args) {
    (void)argc;
    (void)args;
 
@@ -791,14 +784,14 @@ void _start(int argc, char **args) {
    else
       strncpy(cur_path, args[1], sizeof(cur_path)-1);
 
-   dir_size = read_dir(cur_path, NULL, 0);
+   dir_size = read_dir(cur_path, 0, NULL);
    bool read = dir_size >= 0;
    if(read)
       dir_entries = malloc(dir_size*sizeof(fs_dir_entry_t));
-   int read_count = read ? read_dir(cur_path, dir_entries, dir_size) : -1;
+   int read_count = read ? read_dir(cur_path, dir_size, dir_entries) : -1;
    if(read_count < 0) {
       printf("Couldn't read starting dir '%s'\n", cur_path);
-      exit(1);
+      return 1;
    }
    if(read_count < dir_size)
       dir_size = read_count;
@@ -808,27 +801,27 @@ void _start(int argc, char **args) {
    file_icon = dialog_load_icon("/bmp/file20.bmp", NULL, NULL);
    if(!file_icon) {
       write_str("File icon not found\n");
-      exit(0);
+      return 1;
    }
    elf_icon = dialog_load_icon("/bmp/elf20.bmp", NULL, NULL);
    if(!elf_icon) {
       write_str("ELF icon not found\n");
-      exit(0);
+      return 1;
    }
    font_icon = dialog_load_icon("/bmp/font20.bmp", NULL, NULL);
    if(!font_icon) {
       write_str("Font icon not found\n");
-      exit(0);
+      return 1;
    }
    folder_icon = dialog_load_icon("/bmp/folder20.bmp", NULL, NULL);
    if(!folder_icon) {
       write_str("Folder icon not found\n");
-      exit(0);
+      return 1;
    }
    bmp_icon = dialog_load_icon("/bmp/bmp20.bmp", NULL, NULL);
    if(!bmp_icon) {
       write_str("BMP icon not found\n");
-      exit(0);
+      return 1;
    }
 
    framebuffer = (uint16_t*)(get_surface().buffer);
@@ -893,6 +886,5 @@ void _start(int argc, char **args) {
       snooze();
    }
 
-   exit(0);
-
+   return 0;
 }
