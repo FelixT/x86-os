@@ -8,10 +8,17 @@
 #include "kobj.h"
 #include "lib/api/fs.h"
 
+typedef struct fs_file_data_t fs_file_data_t;
+
 typedef struct fs_file_data_t {
+    char filename[FS_MAX_FILENAME];
     uint32_t file_size;
     uint32_t first_cluster;
     uint32_t parent_dir_cluster; // first cluster of parent dir
+    bool is_dir;
+    int ref_count;
+
+    fs_file_data_t *next; // open_files
 } fs_file_data_t;
 
 #define FS_PIPE_BUF_SIZE 2048
@@ -33,11 +40,8 @@ typedef struct fs_pipe_t {
     size_t write_size;
 } fs_pipe_t;
 
-typedef struct fs_file_t fs_file_t;
-
 typedef struct fs_file_t {
     bool active;
-    char filename[FS_MAX_FILENAME];
     int flags;
     uint8_t type;
     int window_index; // terminal window for terms
@@ -45,8 +49,6 @@ typedef struct fs_file_t {
     uint32_t current_pos;
     fs_file_data_t *data;
     fs_pipe_t *pipe;
-
-    fs_file_t *next; // open_files
 } fs_file_t;
 
 // simplified struct for listing directory contents

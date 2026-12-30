@@ -99,7 +99,7 @@ typedef struct process_t {
    uint32_t vmem_start; // virtual address where program is loaded
    uint32_t vmem_end;
    page_dir_entry_t *page_dir;
-   char exe_path[256]; // location of executable
+   char exe_path[MAX_PATH]; // location of executable
    kobj_inst_t *obj_inst; // lazy allocated instance to process_obj_t kobj inst, shared between all process handles
 
    // resources

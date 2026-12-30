@@ -500,10 +500,11 @@ void term_cmd_handles(char *arg) {
    if(!task->enabled) return;
    process_t *process = task->process;
    window_term_printf("Process %u - %i handles\n", process->uid, task->process->kobj_count);
+   char *handle_types[] = {"dma", "pci", "shared", "file", "port", "conn", "process", "timer"};
    for(int i = 0; i < PROCESS_MAX_KOBJ; i++) {
       kobj_ref_t *ref = task->process->kobj[i];
       if(!ref || !ref->inst) continue;
-      window_term_printf("%i (%i) - inst %u type %i refcount %i\n", i, i | (KOBJ_HANDLE_CHECK(ref->uid) << 16), ref->inst->uid, ref->inst->obj->type, ref->inst->ref_count);
+      window_term_printf("%i (%i) - inst %u type %i (%s) refcount %i\n", i, i | (KOBJ_HANDLE_CHECK(ref->uid) << 16), ref->inst->uid, ref->inst->obj->type, handle_types[ref->inst->obj->type], ref->inst->ref_count);
    }
 }
 

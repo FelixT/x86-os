@@ -53,7 +53,7 @@ void term_cmd_echo(char *arg) {
 void term_cmd_files(char *arg) {
    char *exe_path = "/sys/files.elf";
    int launch_argc = 2;
-   char path_arg[256];
+   char path_arg[MAX_PATH];
    if(strlen(arg) > 0)
       get_abs_path(path_arg, arg);
    else
@@ -105,7 +105,7 @@ void term_cmd_viewbmp(char *arg) {
 }
 
 void term_cmd_fread(char *arg) {
-   char path[256];
+   char path[MAX_PATH];
    get_abs_path(path, arg);
    FILE *f = fopen(path, "r");
    if(!f) {
@@ -180,8 +180,8 @@ void term_get_args(char *arg, char **args, int *argc) {
 }
 
 void term_cmd_launch(char *arg, bool copy) {
-   char patharg[256];
-   char fullpath[256];
+   char patharg[MAX_PATH];
+   char fullpath[MAX_PATH];
    char args[256];
    if(strsplit(patharg, args, arg, ' ')) {
       printf("Launching %s with args %s\n", patharg, args);
@@ -212,7 +212,7 @@ void term_cmd_launch(char *arg, bool copy) {
 void term_cmd_text(char *arg) {
    char *exe_path = "/sys/text.elf";
    char **args = malloc(sizeof(char*) * 2);
-   char path_arg[256];
+   char path_arg[MAX_PATH];
    if(strlen(arg) > 0)
       get_abs_path(path_arg, arg);
    else
@@ -338,7 +338,7 @@ void term_cmd_cd(char *arg) {
 }
 
 void term_cmd_touch(char *arg) {
-   char path[256];
+   char path[MAX_PATH];
 
    get_abs_path(path, arg);
 
@@ -356,7 +356,7 @@ void term_cmd_pwd() {
 }
 
 void term_cmd_cat(char *arg) {
-   char path[256];
+   char path[MAX_PATH];
    get_abs_path(path, arg);
    FILE *f = fopen(path, "r");
    if(!f) {
@@ -380,8 +380,8 @@ void term_cmd_cat(char *arg) {
 }
 
 void term_cmd_fappend(char *arg) {
-   char path[256];
-   char patharg[256];
+   char path[MAX_PATH];
+   char patharg[MAX_PATH];
    char buffer[256];
    strsplit(patharg, buffer, arg, ' ');
    get_abs_path(path, patharg);
@@ -399,8 +399,8 @@ void term_cmd_fappend(char *arg) {
 }
 
 void term_cmd_fwrite(char *arg) {
-   char path[256];
-   char patharg[256];
+   char path[MAX_PATH];
+   char patharg[MAX_PATH];
    char buffer[256];
    strsplit(patharg, buffer, arg, ' ');
    get_abs_path(path, patharg);
@@ -415,7 +415,7 @@ void term_cmd_fwrite(char *arg) {
 }
 
 void term_cmd_mkdir(char *arg) {
-   char path[256];
+   char path[MAX_PATH];
    get_abs_path(path, arg);
 
    if(!mkdir(path)) {
@@ -424,7 +424,7 @@ void term_cmd_mkdir(char *arg) {
 }
 
 void term_cmd_rename(char *arg) {
-   char path[256];
+   char path[MAX_PATH];
    char newname[40];
 
    if(!strsplit(path, newname, arg, ' ')) {
@@ -432,7 +432,7 @@ void term_cmd_rename(char *arg) {
       return;
    }
 
-   char fullpath[256];
+   char fullpath[MAX_PATH];
    get_abs_path(fullpath, path);
    if(!rename(fullpath, newname))
       printf("Renaming '%s' to '%s' failed\n", fullpath, newname);
@@ -493,9 +493,9 @@ void term_pipe(char *arg1, char *arg2) {
    char *args2[10];
    int argc1 = 1;
    int argc2 = 1;
-   char path[256];
-   char path1[256];
-   char path2[256];
+   char path[MAX_PATH];
+   char path1[MAX_PATH];
+   char path2[MAX_PATH];
 
    if(arg1_args) {
       strsplit(path, arg1, arg1, ' ');

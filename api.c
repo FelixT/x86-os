@@ -906,7 +906,7 @@ void api_rmdir(registers_t *regs) {
    // OUT: ebx - bool success
    handle_t dir = regs->ebx;
    char *usr_path = (char*)regs->ecx;
-   if(api_validate_str(usr_path, 256) < 0) {
+   if(api_validate_str(usr_path, MAX_PATH) < 0) {
       regs->ebx = 0;
       return;
    }
@@ -930,7 +930,7 @@ void api_rename(registers_t *regs) {
    char path[MAX_PATH], new_name[MAX_PATH];
    strcpy(path, usr_path);
    strcpy(new_name, usr_new_name);
-   
+
    regs->ebx = fs_rename(get_current_process(), dir, path, new_name);
 }
 
@@ -1126,7 +1126,7 @@ void api_set_setting(registers_t *regs) {
          break;
       case SETTING_DESKTOP_BGIMG_PATH: {
          char *path = (char*)regs->ecx;
-         if(api_validate_str(path, 256) < 0)
+         if(api_validate_str(path, MAX_PATH) < 0)
             return;
          int fsize;
          uint8_t *img = fs_read_file_kernel(path, &fsize);
@@ -1141,7 +1141,7 @@ void api_set_setting(registers_t *regs) {
          break;
       case SETTING_SYS_FONT_PATH: {
          char *path = (char*)regs->ecx;
-         if(api_validate_str(path, 256) < 0)
+         if(api_validate_str(path, MAX_PATH) < 0)
             return;
          int fsize;
          fontfile_t *file = (fontfile_t*)fs_read_file_kernel(path, &fsize);

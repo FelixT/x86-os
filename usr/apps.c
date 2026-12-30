@@ -28,7 +28,7 @@ void app_launch(wo_t *label) {
    label_t *label_data = label->data;  
    if(!label_data)
       return;
-   char path[256];
+   char path[MAX_PATH];
    strcpy(path, "/sys/");
    strcat(path, label_data->label);
    strcat(path, ".elf");

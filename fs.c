@@ -9,40 +9,47 @@
 
 kmutex_t fs_mutex = {.owner = NULL, .waiters = NULL, .waiters_tail = NULL};
 
-// list to prevent open files being deleted
-fs_file_t *open_files = NULL;
+fs_file_data_t *open_files = NULL;
 
-// check if file is open, or if a file from dir is open
-static bool fs_is_open(uint32_t first_cluster) {
-   fs_file_t *cur = open_files;
+static fs_file_data_t *fs_find_open(int parent, fat_dir_t *entry) {
+   bool is_dir = (entry->attributes & 0x10) != 0;
+   fs_file_data_t *cur = open_files;
    while(cur) {
-      if(cur->data && (cur->data->first_cluster == first_cluster || cur->data->parent_dir_cluster == first_cluster))
-         return true;
+      if((entry->firstClusterNo != 0 || is_dir) && cur->is_dir == is_dir && cur->first_cluster == entry->firstClusterNo)
+         return cur;
+      if(!is_dir && (int)cur->parent_dir_cluster == parent && fat_entry_matches_filename(entry, cur->filename))
+         return cur;
       cur = cur->next;
    }
-   return false;
+   return NULL;
 }
 
-static void fs_add_to_open(fs_file_t *file) {
-   fs_file_t *head = open_files;
-   file->next = head;
-   open_files = file;
+static void fs_add_to_open(fs_file_data_t *data) {
+   fs_file_data_t *head = open_files;
+   data->next = head;
+   open_files = data;
 }
 
-static void fs_remove_from_open(fs_file_t *file) {
-   fs_file_t *prev = NULL;
-   fs_file_t *cur = open_files;
+static void fs_remove_from_open(fs_file_data_t *data) {
+   data->ref_count--;
+   if(data->ref_count > 0) return;
+
+   // last ref, cleanup
+   fs_file_data_t *prev = NULL;
+   fs_file_data_t *cur = open_files;
    while(cur) {
-      if(cur == file) {
+      if(cur == data) {
          if(prev)
             prev->next = cur->next;
          if(open_files == cur)
             open_files = cur->next;
+         kfree(data);
          return;
       }
       prev = cur;
       cur = cur->next;
    }
+   kfree(data);
 }
 
 kobj_ref_t *fs_get_ref(process_t *process, handle_t h, uint32_t rights) {
@@ -62,7 +69,6 @@ static bool fs_get_dir_nav(process_t *process, handle_t h, uint32_t rights, fs_d
    if(dir_rights) *dir_rights = ref->rights;
    return true;
 }
-
 
 // resolve nav+path into parentCluster+name
 static bool fs_resolve_parent(fs_dir_nav_t *nav, char *path, int *parentCluster, char name[FS_MAX_FILENAME]) {
@@ -108,7 +114,7 @@ uint8_t *fs_read_file_kernel(char *path, int *size) {
 // traverse up from the file to root to determine the full file path
 static bool fs_find_file_path(fs_file_t *file, char filepath[MAX_PATH]) {
    char tmp[MAX_PATH], filename[FS_MAX_FILENAME];
-   snprintf(filepath, MAX_PATH, "/%s", file->filename);
+   snprintf(filepath, MAX_PATH, "/%s", file->data->filename);
 
    int curCluster = file->data->parent_dir_cluster;
    while(curCluster) {
@@ -141,7 +147,7 @@ uint8_t *fs_read_handle_kernel(process_t *process, handle_t file_h, int *fsize, 
          if(fsize)
             *fsize = file->data->file_size;
          if(name_out)
-            strcpy(name_out, file->filename);
+            strcpy(name_out, file->data->filename);
          if(path_out && !fs_find_file_path(file, path_out)) {
             debug_printf("fs_read_handle_kernel: determining file path failed\n");
             kfree(content);
@@ -155,13 +161,7 @@ uint8_t *fs_read_handle_kernel(process_t *process, handle_t file_h, int *fsize, 
    return content;
 }
 
-static fs_file_t *fs_file_alloc(char *path, uint32_t flags) {
-   char filename[MAX_PATH];
-   if(!strsplit_last(NULL, filename, path, '/'))
-      strcpy(filename, path);
-   if(strlen(filename) >= FS_MAX_FILENAME)
-      return NULL;
-
+static fs_file_t *fs_file_alloc(uint32_t flags) {
    fs_file_t *file = (fs_file_t*)kmalloc(sizeof(fs_file_t));
    if(!file) return NULL;
    file->flags = flags;
@@ -170,10 +170,41 @@ static fs_file_t *fs_file_alloc(char *path, uint32_t flags) {
    file->data = NULL;
    file->pipe = NULL;
    file->current_pos = 0;
-   strcpy(file->filename, filename);
-   strtolower(file->filename);
-   file->next = NULL;
    return file;
+}
+
+static fs_file_data_t *fs_file_data_alloc(char *filename, uint32_t parent_cluster, fat_dir_t *entry) {
+   // check if already open
+   fs_file_data_t *data = fs_find_open(parent_cluster, entry);
+   if(data) {
+      data->ref_count++;
+      data->file_size = entry->fileSize; // update size (truncating on open)
+      return data;
+   }
+
+   data = (fs_file_data_t*)kmalloc(sizeof(fs_file_data_t));
+   if(!data) return NULL;
+
+   strcpy(data->filename, filename);
+   data->file_size = entry->fileSize;
+   data->first_cluster = entry->firstClusterNo;
+   data->parent_dir_cluster = parent_cluster;
+   data->is_dir = (entry->attributes & 0x10) != 0;
+   data->ref_count = 1;
+   data->next = NULL;
+   fs_add_to_open(data);
+   return data;
+}
+
+static bool fs_filename_from_path(char *path, char filename[FS_MAX_FILENAME]) {
+   char buf[MAX_PATH];
+   if(!strsplit_last(NULL, buf, path, '/'))
+      strcpy(buf, path);
+   if(strlen(buf) >= FS_MAX_FILENAME)
+      return false;
+   strcpy(filename, buf);
+   strtolower(filename);
+   return true;
 }
 
 // todo: retire magic paths
@@ -186,7 +217,7 @@ static fs_file_t *fs_open_term(process_t *process, char *path, uint32_t *rights)
       *rights = *rights & ~KOBJ_RIGHT_WRITE;
    else
       *rights = *rights & ~KOBJ_RIGHT_READ;
-   fs_file_t *file = fs_file_alloc(path, 0);
+   fs_file_t *file = fs_file_alloc(0);
    if(!file) return NULL;
    file->type = FS_TYPE_TERM;
    file->window_index = process->window;
@@ -196,8 +227,14 @@ static fs_file_t *fs_open_term(process_t *process, char *path, uint32_t *rights)
 
 static fs_file_t *fs_open_locked(fs_dir_nav_t *parent, char *path, uint32_t flags) {
    // assumes lock already claimed & path is validated
-   fs_file_t *file = fs_file_alloc(path, flags);
+   fs_file_t *file = fs_file_alloc(flags);
    if(!file) return NULL;
+
+   char filename[FS_MAX_FILENAME];
+   if(!fs_filename_from_path(path, filename)) {
+      kfree(file);
+      return NULL;
+   }
 
    // find file
    fat_dir_t entry;
@@ -208,36 +245,31 @@ static fs_file_t *fs_open_locked(fs_dir_nav_t *parent, char *path, uint32_t flag
          return NULL;
       }
       // create new file
-      debug_printf("FS: creating new file %s\n", file->filename);
-      if(!fat_new_file(parent_cluster, file->filename, &entry)) {
+      debug_printf("FS: creating new file %s\n", filename);
+      if(!fat_new_file(parent_cluster, filename, &entry)) {
          kfree(file);
          return NULL;
       }
    }
 
-   // set metadata
-   fs_file_data_t *data = (fs_file_data_t*)kmalloc(sizeof(fs_file_data_t));
+   file->type = entry.attributes & 0x10 ? FS_TYPE_DIR : FS_TYPE_FILE;
+
+   // truncate at open
+   if(file->type == FS_TYPE_FILE && (flags & FS_FLAG_TRUNCATE) && entry.fileSize > 0) {
+      if(fat_resize_file(parent_cluster, filename, 0) < 0) {
+         debug_printf("FS: failed to truncate %s\n", filename);
+         kfree(file);
+         return NULL;
+      }
+      entry.fileSize = 0;
+   }
+
+   fs_file_data_t *data = fs_file_data_alloc(filename, parent_cluster, &entry);
    if(!data) {
       kfree(file);
       return NULL;
    }
-   data->file_size = entry.fileSize;
-   data->first_cluster = entry.firstClusterNo;
-   data->parent_dir_cluster = parent_cluster;
-   file->type = entry.attributes & 0x10 ? FS_TYPE_DIR : FS_TYPE_FILE;
    file->data = data;
-
-   // truncate at open
-   if(file->type == FS_TYPE_FILE && (flags & FS_FLAG_TRUNCATE) && data->file_size > 0) {
-      if(fat_resize_file(file->data->parent_dir_cluster, file->filename, 0) < 0) {
-         debug_printf("FS: failed to truncate %s\n", file->filename);
-         kfree(file->data);
-         file->data = NULL;
-         kfree(file);
-         return NULL;
-      }
-      data->file_size = 0;
-   }
 
    return file;
 }
@@ -260,7 +292,7 @@ static kobj_handle_t fs_file_handle(process_t *process, fs_file_t *file, uint32_
 }
 
 kobj_handle_t fs_open(process_t *process, kobj_handle_t parent_dir_h, char *path, uint32_t rights, uint32_t flags) {
-   if(!path || strlen(path) == 0 || strlen(path) > 255)
+   if(!path || strlen(path) == 0 || strlen(path) >= MAX_PATH)
       return -1;
    if(!(rights & (KOBJ_RIGHT_READ|KOBJ_RIGHT_WRITE)))
       return -1; // invalid rights
@@ -285,8 +317,6 @@ kobj_handle_t fs_open(process_t *process, kobj_handle_t parent_dir_h, char *path
    rights &= dir_rights;
    kmutex_lock(&fs_mutex);
    fs_file_t *file = fs_open_locked(&nav, path, flags);
-   if(file)
-      fs_add_to_open(file);
    kmutex_unlock(&fs_mutex);
    if(!file) return -1;
 
@@ -298,15 +328,13 @@ kobj_handle_t fs_open_root(process_t *process, uint32_t rights) {
    fs_dir_nav_t nav = {.first_cluster = 0};
    kmutex_lock(&fs_mutex);
    fs_file_t *file = fs_open_locked(&nav, "/", 0);
-   if(file)
-      fs_add_to_open(file);
    kmutex_unlock(&fs_mutex);
    if(!file) return -1;
    return fs_file_handle(process, file, rights);
 }
 
 bool fs_exists(char *path) {
-   if(path == NULL || strlen(path) == 0 || strlen(path) > 255) return false;
+   if(path == NULL || strlen(path) == 0 || strlen(path) >= MAX_PATH) return false;
    kmutex_lock(&fs_mutex);
    fat_dir_t entry;
    bool exists = fat_parse_path(path, true, &entry);
@@ -315,9 +343,8 @@ bool fs_exists(char *path) {
 }
 
 void fs_close(fs_file_t *file) {
-   fs_remove_from_open(file);
    if(file->data)
-      kfree(file->data);
+      fs_remove_from_open(file->data);
    if(file->pipe) {
       if(file->flags & FS_FLAG_PIPEWRITER)
          file->pipe->writer_count--;
@@ -404,7 +431,7 @@ int fs_read_dir(process_t *process, handle_t parent_dir_h, char *path, int max, 
 }
 
 bool fs_mkdir(process_t *process, handle_t parent_dir_h, char *path) {
-   if(path == NULL || strlen(path) == 0 || strlen(path) > 255) {
+   if(path == NULL || strlen(path) == 0 || strlen(path) >= MAX_PATH) {
       debug_printf("FS: invalid dir path\n");
       return false;
    }
@@ -485,7 +512,7 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
       if(file->flags & FS_FLAG_APPEND)
          pos = file->data->file_size;
 
-      int written = fat_write_file_at(file->data->parent_dir_cluster, file->filename, buffer, pos, size, task);
+      int written = fat_write_file_at(file->data->parent_dir_cluster, file->data->filename, buffer, pos, size, task);
       if(written > 0) {
          file->current_pos = pos + written;
          if(file->current_pos > file->data->file_size)
@@ -494,7 +521,7 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
       kmutex_unlock(&fs_mutex);
 
       if(written < 0) {
-         debug_printf("FS: error writing to file %s\n", file->filename);
+         debug_printf("FS: error writing to file %s\n", file->data->filename);
          return FS_ERROR;
       }
       return written;
@@ -523,11 +550,11 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
    }
 
    if(file->type == FS_TYPE_DIR) {
-      debug_printf("FS: cannot write to directory %s\n", file->filename);
+      debug_printf("FS: cannot write to directory %s\n", file->data->filename);
       return FS_ERROR;
    }
 
-   debug_printf("FS: invalid file type for writing %s\n", file->filename);
+   debug_printf("FS: invalid file type for writing %s\n", file->data->filename);
    return FS_ERROR;
 }
 
@@ -581,7 +608,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
    }
 
    if(file->type == FS_TYPE_DIR) {
-      debug_printf("FS: cannot read from directory %s\n", file->filename);
+      debug_printf("FS: cannot read from directory %s\n", file->data->filename);
       return FS_ERROR;
    }
 
@@ -615,7 +642,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
          return FS_EOF;
       }
    } else {
-      debug_printf("FS: cannot read from directory %s\n", file->filename);
+      debug_printf("FS: cannot read from directory %s\n", file->data->filename);
       kmutex_unlock(&fs_mutex);
       return FS_ERROR;
    }
@@ -634,7 +661,7 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
    if(read >= 0) {
       file->current_pos += read;
    } else {
-      debug_printf("FS: reading %s failed\n", file->filename);
+      debug_printf("FS: reading %s failed\n", file->data->filename);
       r = FS_ERROR;
    }
    
@@ -643,8 +670,9 @@ int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
 }
 
 int fs_truncate(fs_file_t *file, int size) {
+   if(!file->data) return FS_ERROR;
    if(file->type != FS_TYPE_FILE) {
-      debug_printf("FS: cannot truncate non-file %s\n", file->filename);
+      debug_printf("FS: cannot truncate non-file %s\n", file->data->filename);
       return FS_ERROR;
    }
    if(size < 0 || (uint32_t)size > fat_max_file_size()) {
@@ -652,8 +680,8 @@ int fs_truncate(fs_file_t *file, int size) {
       return FS_ERROR;
    }
    kmutex_lock(&fs_mutex);
-   if(fat_resize_file(file->data->parent_dir_cluster, file->filename, (uint32_t)size) < 0) {
-      debug_printf("FS: failed to truncate %s\n", file->filename);
+   if(fat_resize_file(file->data->parent_dir_cluster, file->data->filename, (uint32_t)size) < 0) {
+      debug_printf("FS: failed to truncate %s\n", file->data->filename);
       kmutex_unlock(&fs_mutex);
       return FS_ERROR;
    }
@@ -665,7 +693,7 @@ int fs_truncate(fs_file_t *file, int size) {
 }
 
 bool fs_unlink(process_t *process, handle_t parent_dir_h, char *path) {
-   if(path == NULL || strlen(path) == 0 || strlen(path) > 255) return false;
+   if(path == NULL || strlen(path) == 0 || strlen(path) >= MAX_PATH) return false;
 
    fs_dir_nav_t nav;
    if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav, NULL))
@@ -677,14 +705,14 @@ bool fs_unlink(process_t *process, handle_t parent_dir_h, char *path) {
    fat_dir_t entry;
    bool success = fs_resolve_parent(&nav, path, &parent, name)
                && fat_find_in_dir(parent, name, &entry)
-               && !fs_is_open(entry.firstClusterNo)
+               && !fs_find_open(parent, &entry)
                && fat_delete_entry(parent, entry, name, false);
    kmutex_unlock(&fs_mutex);
    return success;
 }
 
 bool fs_rmdir(process_t *process, handle_t parent_dir_h, char *path) {
-   if(path == NULL || strlen(path) == 0 || strlen(path) > 255) return false;
+   if(path == NULL || strlen(path) == 0 || strlen(path) >= MAX_PATH) return false;
 
    fs_dir_nav_t nav;
    if(!fs_get_dir_nav(process, parent_dir_h, KOBJ_RIGHT_WRITE, &nav, NULL))
@@ -696,23 +724,22 @@ bool fs_rmdir(process_t *process, handle_t parent_dir_h, char *path) {
    fat_dir_t entry;
    bool success = fs_resolve_parent(&nav, path, &parent, name)
                && fat_find_in_dir(parent, name, &entry)
-               && !fs_is_open(entry.firstClusterNo)
+               && !fs_find_open(parent, &entry)
                && fat_delete_entry(parent, entry, name, true);
    kmutex_unlock(&fs_mutex);
    return success;
 }
 
-// apply rename for all opened files
 static void fs_rename_open(int parent, fat_dir_t *old_entry, char *newname) {
-   for(fs_file_t *cur = open_files; cur; cur = cur->next) {
-      if(cur->data && (int)cur->data->parent_dir_cluster == parent
+   for(fs_file_data_t *cur = open_files; cur; cur = cur->next) {
+      if((int)cur->parent_dir_cluster == parent
          && fat_entry_matches_filename(old_entry, cur->filename))
          strcpy(cur->filename, newname);
    }
 }
 
 bool fs_rename(process_t *process, handle_t parent_dir_h, char *path, char *newname) {
-   if(path == NULL || strlen(path) == 0 || strlen(path) > 255) return false;
+   if(path == NULL || strlen(path) == 0 || strlen(path) >= MAX_PATH) return false;
    if(strlen(newname) == 0 || strlen(newname) >= FS_MAX_FILENAME) {
       debug_printf("FS: invalid new name '%s'\n", newname);
       return false;
@@ -744,7 +771,7 @@ int fs_filesize(fs_file_t *file) {
 
 int fs_seek(fs_file_t *file, int offset, int type) {
    if(file->type != FS_TYPE_FILE || !file->data) {
-      debug_printf("FS: cannot seek on non-file %s\n", file->filename);
+      debug_printf("FS: cannot seek on non-file\n");
       return -1;
    }
 
@@ -781,7 +808,7 @@ bool fs_create_pipe(process_t *process, kobj_handle_t *read_end, kobj_handle_t *
    pipe->writer_count = 1;
    pipe->ref_count = 2;
 
-   fs_file_t *read_file = fs_file_alloc("", 0);
+   fs_file_t *read_file = fs_file_alloc(0);
    if(!read_file) {
       kfree(pipe);
       return false;
@@ -789,7 +816,7 @@ bool fs_create_pipe(process_t *process, kobj_handle_t *read_end, kobj_handle_t *
    read_file->type = FS_TYPE_PIPE;
    read_file->pipe = pipe;
 
-   fs_file_t *write_file = fs_file_alloc("", FS_FLAG_PIPEWRITER);
+   fs_file_t *write_file = fs_file_alloc(FS_FLAG_PIPEWRITER);
    if(!write_file) {
       kfree(pipe);
       kfree(read_file);

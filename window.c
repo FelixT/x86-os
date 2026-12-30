@@ -594,59 +594,54 @@ windowobj_t *window_create_scrollbar(gui_window_t *window, void (*callback)(int 
 
 void window_set_scrollable_height(registers_t *regs, gui_window_t *window, int height) {
    window->scrollable_content_height = height;
-   if(window->scrollbar != NULL) {
+   if(!window->scrollbar) return;
+   windowobj_t *scroller = (windowobj_t*)window->scrollbar->children[0];
+   // work out height
+   int scrollareaheight = (window->surface.height - 28);
+   if(window->scrollable_content_height)
+      scroller->height = (scrollareaheight * window->surface.height) / window->scrollable_content_height;
+   else
+      scroller->height = 0;
+   if(scroller->height < 10) scroller->height = 10;
+   if(scroller->height > scrollareaheight) scroller->height = scrollareaheight;
 
-      windowobj_t *scroller = (windowobj_t*)window->scrollbar->children[0];
-      // work out height
-      int scrollareaheight = (window->surface.height - 28);
-      if(window->scrollable_content_height)
-         scroller->height = (scrollareaheight * window->surface.height) / window->scrollable_content_height;
-      else
-         scroller->height = 0;
-      if(scroller->height < 10) scroller->height = 10;
-      if(scroller->height > scrollareaheight) scroller->height = scrollareaheight;
-      
-      bool resize = false;
+   bool resize = false;
 
-      if(window->scrollable_content_height > window->surface.height) {
-         if(!window->scrollbar->visible) {
-            resize = true;
-         }
-         window->scrollbar->visible = true;
-      } else {
-         if(window->scrollbar->visible) {
-            resize = true;
-         }
-         window->scrollbar->visible = false;
+   if(window->scrollable_content_height > window->surface.height) {
+      if(!window->scrollbar->visible) {
+         resize = true;
       }
-
-      if(resize) {
-         // call resize func if exists
-         int index = get_window_index_from_pointer(window);
-         int task = get_task_from_window(index);
-         if(regs && task > -1 && window->resize_func) {
-            task_state_t *task_state = &gettasks()[task];
-            int w = window->width - (window->scrollbar && window->scrollbar->visible ? 14 : 0);
-            int h = window->height - TITLEBAR_HEIGHT;
-            vm_region_t *region = window_buffer_region(task_state->process, (uint32_t)window->framebuffer);
-            if(!region) {
-               region = process_alloc_vm(task_state->process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
-               if(region) {
-                  if(!map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0)) {
-                     process_unmap_vm(task_state->process, region->vaddr);
-                     region = NULL;
-                  }
-               }
-            }
-            if(region) {
-               uint32_t args[4] = { region->vaddr, w, h, get_cindex_from_window(task_state, window) };
-               window_clearbuffer(window, window->bgcolour);
-               task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
-            } else {
-               debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
-            }
+      window->scrollbar->visible = true;
+   } else {
+      if(window->scrollbar->visible) {
+         resize = true;
       }
-      }
-
+      window->scrollbar->visible = false;
    }
+
+   if(!resize) return;
+   // call resize func if exists
+   int index = get_window_index_from_pointer(window);
+   int task = get_task_from_window(index);
+   if(!regs || task < 0 || !window->resize_func) return;
+   task_state_t *task_state = &gettasks()[task];
+   int w = window->width - (window->scrollbar && window->scrollbar->visible ? 14 : 0);
+   int h = window->height - TITLEBAR_HEIGHT;
+   vm_region_t *region = window_buffer_region(task_state->process, (uint32_t)window->framebuffer);
+   if(!region) {
+      region = process_alloc_vm(task_state->process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
+      if(region) {
+         if(!map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0)) {
+            process_unmap_vm(task_state->process, region->vaddr);
+            region = NULL;
+         }
+      }
+   }
+   if(!region) {
+      debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
+      return;
+   }
+   uint32_t args[4] = { region->vaddr, w, h, get_cindex_from_window(task_state, window) };
+   window_clearbuffer(window, window->bgcolour);
+   task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
 }

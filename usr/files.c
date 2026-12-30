@@ -343,7 +343,7 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
       char extension[4];
       strsplit(NULL, extension, clicked_entry->filename, '.');
 
-      char fullpath[255];
+      char fullpath[MAX_PATH];
       int pi = strlen(cur_path);
       for(int x = 0; x < pi; x++)
          fullpath[x] = cur_path[x];
@@ -573,7 +573,7 @@ void mouseout() {
 
 void rename_callback(char *out) {
    fs_dir_entry_t *entry = &dir_entries[rightclicked_index];
-   char buffer[256];
+   char buffer[MAX_PATH];
    strcpy(buffer, cur_path);
    if(!strendswith(buffer, "/"))
       strcat(buffer, "/");

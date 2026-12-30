@@ -18,7 +18,7 @@ bmp_info_t *info;
 int bufferwidth = 0;
 int width = 0;
 int height = 0;
-char path[256];
+char path[MAX_PATH];
 surface_t surface;
 bool transparent = false;
 

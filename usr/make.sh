@@ -8,13 +8,13 @@ export FLAGS="-O2 -ffreestanding -nostartfiles -nostdlib -Wall -Wextra -fno-pic 
 # elf binaries
 
 # c libs
-$GCC -c usr/lib/crt0.c -O2 $FLAGS -o o/lib/crt0.o
-$GCC -c usr/lib/stdio.c -O2 $FLAGS -o o/lib/stdio.o
-$GCC -c usr/lib/stdlib.c -O2 $FLAGS -o o/lib/stdlib.o
+$GCC -c usr/lib/crt0.c $FLAGS -o o/lib/crt0.o
+$GCC -c usr/lib/stdio.c $FLAGS -o o/lib/stdio.o
+$GCC -c usr/lib/stdlib.c $FLAGS -o o/lib/stdlib.o
 $GCC -c usr/lib/map.c $FLAGS -o o/lib/map.o
-$GCC -c usr/lib/sort.c -O2 $FLAGS -o o/lib/sort.o
-$GCC -c usr/lib/dialogs.c -O2 $FLAGS -o o/lib/dialogs.o
-$GCC -c usr/lib/draw.c -O2 $FLAGS -o o/lib/drawusr.o
+$GCC -c usr/lib/sort.c $FLAGS -o o/lib/sort.o
+$GCC -c usr/lib/dialogs.c $FLAGS -o o/lib/dialogs.o
+$GCC -c usr/lib/draw.c $FLAGS -o o/lib/drawusr.o
 
 bash usr/lib/ui/make.sh
 
