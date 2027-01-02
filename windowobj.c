@@ -318,7 +318,7 @@ void windowobj_draw(void *windowobj) {
 }
 
 void windowobj_redraw(void *window, void *windowobj) {
-   gui_window_t *w = (gui_window_t*)window;
+   window_t *w = (window_t*)window;
    if(w->resized) return;
    windowobj_t *wo = (windowobj_t*)windowobj;
    window_draw_content_region(w, wo->x < 0 ? 0 : wo->x, wo->y < 0 ? 0 : wo->y, wo->width, wo->height, true);

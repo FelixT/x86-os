@@ -18,6 +18,7 @@ typedef enum {
    KOBJ_CHANNEL_CONN, // msg channel connection
    KOBJ_PROCESS, // allows handles to processes
    KOBJ_TIMER,
+   KOBJ_WINDOW,
    KOBJ_NONE // must be at end
 } kobj_type_t;
 

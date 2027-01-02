@@ -240,7 +240,7 @@ void hover_restore() {
          framebuffer[px + py * bufferwidth] = hover_colour;
       }
    }
-   redraw_region(hover_x, hover_y, hover_sz, hover_sz, -1);
+   redraw_region(hover_x, hover_y, hover_sz, hover_sz, get_main_window());
    hover_x = -1;
    hover_y = -1;
 }
@@ -294,7 +294,7 @@ void click(int x, int y) {
    int redrawY = min(y, prevY) - (scale - 1);
    int redrawW = max(sz, deltaX + sz) + (scale - 1);
    int redrawH = max(sz, deltaY + sz) + (scale - 1);
-   redraw_region(redrawX, redrawY, redrawW, redrawH, -1);
+   redraw_region(redrawX, redrawY, redrawW, redrawH, get_main_window());
 
    prevX = x;
    prevY = y;
@@ -348,7 +348,7 @@ void hover(int x, int y) {
                framebuffer[px + py * bufferwidth] = colour;
             }
          }
-         redraw_region(hover_x, hover_y, sz, sz, -1);
+         redraw_region(hover_x, hover_y, sz, sz, get_main_window());
       }
    }
 
@@ -381,7 +381,7 @@ void toolminus_click(wo_t *wo, int window) {
 void zoomout_click(wo_t *wo, int window) {
    (void)wo;
    (void)window;
-   scroll_to(0, -1);
+   scroll_to(0, get_main_window());
    if(scale > 1) scale--;
    hover_x = -1;
    hover_y = -1;
@@ -392,13 +392,13 @@ void zoomout_click(wo_t *wo, int window) {
    bmp_draw((uint8_t*)bmp, 0, 0, scale, transparent);
    ui_redraw(dialog->ui);
    dialog->content_height = info->height*scale + 20;
-   set_content_height(dialog->content_height, -1);
+   set_content_height(dialog->content_height, get_main_window());
 }
 
 void zoomin_click(wo_t *wo, int window) {
    (void)wo;
    (void)window;
-   scroll_to(0, -1);
+   scroll_to(0, get_main_window());
    scale++;
    hover_x = -1;
    hover_y = -1;
@@ -409,7 +409,7 @@ void zoomin_click(wo_t *wo, int window) {
    bmp_draw((uint8_t*)bmp, 0, 0, scale, transparent);
    ui_redraw(dialog->ui);
    dialog->content_height = info->height*scale + 20;
-   set_content_height(dialog->content_height, -1);
+   set_content_height(dialog->content_height, get_main_window());
 }
 
 void colour_callback(char *out, int window, wo_t *wo) {
@@ -441,7 +441,7 @@ bool bmp_check() {
 }
 
 void load_img() {
-   scroll_to(0, -1);
+   scroll_to(0, get_main_window());
    // close existing
    if(current_file)
       fclose(current_file);
@@ -482,7 +482,7 @@ void open_file(char *p, int window) {
    ui_draw(dialog->ui);
 
    dialog->content_height = info->height*scale + 20;
-   set_content_height(dialog->content_height, -1);
+   set_content_height(dialog->content_height, get_main_window());
    redraw();
 }
 
@@ -680,7 +680,7 @@ void resize_complete(wo_t *wo, int window) {
    bmp_draw(bmp, -offsetX, -offsetY, scale, transparent);
    ui_draw(dialog->ui);
    dialog->content_height = info->height*scale + 20;
-   set_content_height(dialog->content_height, -1);
+   set_content_height(dialog->content_height, get_main_window());
    redraw();
 }
 
@@ -783,7 +783,8 @@ void toggle_transparent(wo_t *wo, int index, int window) {
 }
 
 int main(int argc, char **args) {
-   wm_override(WM_DRAW, 0, -1);
+   handle_t w = get_main_window();
+   wm_override(WM_DRAW, 0, w);
    surface = get_surface();
    width = get_width();
    height = get_height();
@@ -792,7 +793,7 @@ int main(int argc, char **args) {
 
    int index = get_free_dialog();
    dialog = get_dialog(index);
-   if(!dialog_init(dialog, -1))
+   if(!dialog_init(dialog, w))
       exit(1);
    dialog_set_title(dialog, "BMP Viewer");
 
@@ -804,11 +805,11 @@ int main(int argc, char **args) {
       new_image(NULL, 0, 0);
    }
 
-   wm_override(WM_CLICK, &click, -1);
-   wm_override(WM_DRAG, &click, -1);
-   wm_override(WM_MOUSERELEASE, &release, -1);
-   wm_override(WM_RESIZE, &resize, -1);
-   wm_override(WM_HOVER, &hover, -1);
+   wm_override(WM_CLICK, &click, w);
+   wm_override(WM_DRAG, &click, w);
+   wm_override(WM_MOUSERELEASE, &release, w);
+   wm_override(WM_RESIZE, &resize, w);
+   wm_override(WM_HOVER, &hover, w);
 
    framebuffer = (uint16_t*)(surface.buffer);
    bufferwidth = surface.width;
@@ -859,7 +860,7 @@ int main(int argc, char **args) {
    canvas_add(wo_menu, brushtxt_wo);
    x += brushtxt_wo->width;
 
-   wo_t *colour_wo = dialog_create_colourbox(x, y, 14, 14, 0, -1, &colour_callback);
+   wo_t *colour_wo = dialog_create_colourbox(x, y, 14, 14, 0, get_main_window(), &colour_callback);
    canvas_add(wo_menu, colour_wo);
    x += colour_wo->width + margin;
 
@@ -884,9 +885,9 @@ int main(int argc, char **args) {
 
    ui_draw(dialog->ui);
 
-   create_scrollbar(&scroll, -1);
+   create_scrollbar(&scroll, get_main_window());
    dialog->content_height = info->height*scale + 20;
-   set_content_height(dialog->content_height, -1);
+   set_content_height(dialog->content_height, get_main_window());
    redraw();
 
    // right click menu

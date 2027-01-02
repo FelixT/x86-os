@@ -19,14 +19,16 @@ int main(int argc, char **args) {
    (void)argc;
    (void)args;
 
-   set_window_size(160, 42, -1);
-   set_window_position(get_surface_w(-2).width - 162, 10, -1);
+   handle_t w = get_main_window();
+
+   set_window_size(160, 42, w);
+   set_window_position(get_surface_w(-1).width - 162, 10, get_main_window());
    set_window_title("Clock");
 
    s = get_surface();
-   ui = ui_init(&s, -1);
-   wm_override(WM_DRAW, 0, -1);
-   wm_override(WM_RESIZE, &resize, -1);
+   ui = ui_init(&s, w);
+   wm_override(WM_DRAW, 0, w);
+   wm_override(WM_RESIZE, &resize, w);
 
    wo_t *hour_label = create_label(10, 5, 40, 14, "HH");
    get_label(hour_label)->filled = true;

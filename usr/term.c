@@ -379,6 +379,42 @@ void term_cmd_cat(char *arg) {
    printf("Closed file\n");
 }
 
+void term_cmd_hexdmp(char *arg) {
+   char path[MAX_PATH];
+   get_abs_path(path, arg);
+   FILE *f = fopen(path, "r");
+   if(!f) {
+      printf("File %s not found\n", path);
+      return;
+   }
+   int size = fsize(fileno(f));
+   printf("Opened file '%s' with size %u\n", path, size);
+   unsigned char *buf = (unsigned char*)malloc(size+1);
+   if((int)fread(buf, 1, size, f) != size) {
+      printf("Couldn't read file\n");
+      free(buf);
+      fclose(f);
+      return;
+   }
+
+   // dump 16 bytes per line, each as two hex digits (%h doesn't zero-pad)
+   const char *hex = "0123456789ABCDEF";
+   char line[16*3 + 2];
+   for(int i = 0; i < size; i += 16) {
+      int n = 0;
+      for(int j = i; j < size && j < i + 16; j++) {
+         line[n++] = hex[buf[j] >> 4];
+         line[n++] = hex[buf[j] & 0xF];
+         line[n++] = ' ';
+      }
+      line[n++] = '\n';
+      line[n] = '\0';
+      printf("%h: %s", i, line);
+   }
+   free(buf);
+   fclose(f);
+}
+
 void term_cmd_fappend(char *arg) {
    char path[MAX_PATH];
    char patharg[MAX_PATH];
@@ -621,6 +657,8 @@ void checkcmd(char *buffer) {
       term_cmd_pwd();
    else if(strequ(command, "CAT"))
       term_cmd_cat(arg);
+   else if(strequ(command, "HEXDMP"))
+      term_cmd_hexdmp(arg);
    else if(strequ(command, "FAPPEND"))
       term_cmd_fappend(arg);
    else if(strequ(command, "FWRITE"))
@@ -658,7 +696,7 @@ int main(int argc, char **args) {
       exit(0);
    }
 
-   wm_override(WM_CHECKCMD, &checkcmd, -1);
+   wm_override(WM_CHECKCMD, &checkcmd, get_main_window());
 
    while(true) {
       yield();

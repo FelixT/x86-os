@@ -159,7 +159,7 @@ int main(int argc, char **args) {
    (void)argc;
    (void)args;
    set_window_title("msgr");
-   wm_override(WM_CHECKCMD, &checkcmd, -1);
+   wm_override(WM_CHECKCMD, &checkcmd, get_main_window());
    override_msg(&msg_func);
 
    while(true) { snooze(); }

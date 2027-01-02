@@ -5,13 +5,14 @@
 #include "surface_t.h"
 #include "windowobj.h"
 #include "memory.h"
+#include "kobj.h"
 
 #define TEXT_BUFFER_LENGTH 128
 #define CMD_HISTORY_LENGTH 10
 
 #define W_CHILDCOUNT 10
 
-typedef struct gui_window_t {
+typedef struct window_t {
    uint32_t uid;
    char title[20];
    int x;
@@ -35,6 +36,7 @@ typedef struct gui_window_t {
    int toolbar_pos; // index in toolbar
    bool disabled;
    bool hovering;
+   bool hide_outline;
    uint16_t bgcolour; // default
    uint16_t txtcolour; // default
    paddr_t framebuffer; // physical addr
@@ -48,7 +50,7 @@ typedef struct gui_window_t {
    windowobj_t *window_objects[20];
    int window_object_count;
 
-	// function pointers, window is type *gui_window_t
+	// function pointers, window is type *window_t
 	void (*keypress_func)(uint16_t key, void *window);
 	void (*keyrelease_func)(uint16_t key, void *window);
    void (*click_func)(int x, int y);
@@ -71,9 +73,14 @@ typedef struct gui_window_t {
    int state_size;
    void (*state_free)(void *window, void *regs);
 
+   kobj_inst_t *inst; // lazy allocated
+   process_t *owner;
+   uint32_t owner_pid;
+   handle_t owner_handle; // stable handle for callbacks
+
    void *children[W_CHILDCOUNT]; // child windows
    int child_count;
-   struct gui_window_t *parent; // parent window, or NULL
-} gui_window_t;
+   struct window_t *parent; // parent window, or NULL
+} window_t;
 
 #endif

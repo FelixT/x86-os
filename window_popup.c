@@ -9,7 +9,7 @@
 
 // window popup - subwindows
 
-void window_popup_init(gui_window_t *window, gui_window_t *parent) {
+void window_popup_init(window_t *window, window_t *parent) {
    window->keypress_func = NULL;
    window->draw_func = NULL;
    if(parent != NULL)
@@ -19,7 +19,7 @@ void window_popup_init(gui_window_t *window, gui_window_t *parent) {
 // define default popups - common mini-progs
 
 void window_popup_dialog_state_free(void *windowp, void *regs) {
-   gui_window_t *window = (gui_window_t*)windowp;
+   window_t *window = (window_t*)windowp;
    window_popup_dialog_t *dialog = (window_popup_dialog_t*)window->state;
    if(dialog == NULL) return;
    if(!dialog->answered && dialog->dismiss_func != NULL)
@@ -32,7 +32,7 @@ void window_popup_dialog_close(void *windowobj, int x, int y) {
    (void)windowobj;
    (void)x;
    (void)y;
-   gui_window_t *window = getSelectedWindow();
+   window_t *window = getSelectedWindow();
    window_popup_dialog_t *dialog = (window_popup_dialog_t*)window->state;
    int index = get_window_index_from_pointer(window);
    int parent_index = get_window_index_from_pointer(dialog->parent);
@@ -47,7 +47,7 @@ void window_popup_dialog_close(void *windowobj, int x, int y) {
       return;
    }
 
-   if(get_task_from_window(getSelectedWindowIndex()) == -1) {
+   if(!window->owner) {
       // call as kernel
       if(dialog->callback_func) {
          dialog->answered = true; // explicit resolution - suppress dismiss default
@@ -62,7 +62,7 @@ void window_popup_dialog_close(void *windowobj, int x, int y) {
    gui_redrawall();
 }
 
-window_popup_dialog_t *window_popup_dialog(gui_window_t *window, gui_window_t *parent, char *text) {
+window_popup_dialog_t *window_popup_dialog(window_t *window, window_t *parent, char *text) {
    if(parent != NULL) {
       parent->children[parent->child_count++] = window;
       window->parent = parent;
@@ -123,7 +123,7 @@ void window_popup_colourpicker_click(int x, int y) {
       y -= 30; // offset
       if(x < 0 || x >= 256 || y < 0 || y >= 256) return; // out of bounds
 
-      gui_window_t *window = getSelectedWindow();
+      window_t *window = getSelectedWindow();
 
       // calculate colour
       uint16_t colour = window->surface.buffer[(y+30)*window->width + (x+5)];
@@ -146,8 +146,7 @@ void window_popup_colourpicker_return(void *windowobj, int x, int y) {
    (void)windowobj;
    (void)x;
    (void)y;
-   //windowobj_t *wo = (windowobj_t*)windowobj;
-   gui_window_t *window = getSelectedWindow();
+   window_t *window = getSelectedWindow();
    window_popup_colourpicker_t *cp = (window_popup_colourpicker_t*)window->state;
    uint16_t colour = (uint16_t)hextouint(window->window_objects[0]->text);   
    void (*callback)(uint16_t) = cp->callback_func;
@@ -165,9 +164,7 @@ void window_popup_colourpicker_return(void *windowobj, int x, int y) {
 
    // call callback function
    if(callback != NULL) {
-
-      int taskIndex = get_task_from_window(getSelectedWindowIndex());
-      if(taskIndex == -1) {
+      if(!process_from_window(getSelectedWindow())) {
          // call as kernel
          callback(colour);
       }
@@ -179,7 +176,7 @@ void window_popup_colourpicker_return(void *windowobj, int x, int y) {
 }
 
 // init
-window_popup_colourpicker_t *window_popup_colourpicker(gui_window_t *window, gui_window_t *parent, void (*callback)(uint16_t colour), uint16_t colour) {
+window_popup_colourpicker_t *window_popup_colourpicker(window_t *window, window_t *parent, void (*callback)(uint16_t colour), uint16_t colour) {
    parent->children[parent->child_count++] = window;
    window->parent = parent;
 

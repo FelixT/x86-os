@@ -1,6 +1,8 @@
 #ifndef API_WM_H
 #define API_WM_H
 
+#define WM_SETTING_STR_LEN 256
+
 typedef enum {
    SETTING_WIN_BGCOLOUR,
    SETTING_WIN_TXTCOLOUR,

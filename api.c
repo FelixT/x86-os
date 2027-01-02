@@ -64,6 +64,7 @@ static void (*const api_handlers[API_RESERVED_END])(registers_t*) = {
    [API_SET_WINDOW_SIZE] = &api_set_window_size,
    [API_GET_FONT_INFO] = &api_get_font_info,
    [API_CREATE_WINDOW] = &api_create_window,
+   [API_GET_MAIN_WINDOW] = &api_get_main_window,
    [API_CLOSE_WINDOW] = &api_close_window,
    [API_UNMAP] = &api_unmap,
    [API_CREATE_THREAD] = &api_create_thread,
@@ -108,9 +109,9 @@ void api_route(uint32_t call, registers_t *regs) {
 
 // helper funcs
 
-static inline gui_window_t *api_get_window() {
+static inline window_t *api_get_window() {
    if(get_current_task_window() < 0) return NULL;
-   gui_window_t *window = &gui_get_windows()[get_current_task_window()];
+   window_t *window = &gui_get_windows()[get_current_task_window()];
    if(window->closed) return NULL;
    return window;
 }
@@ -126,19 +127,6 @@ void api_printf(char *format, ...) {
    vsnprintf(buffer, 512, format, args);
    va_end(args);
    api_write_to_task(buffer);
-}
-
-gui_window_t *api_get_cwindow(int cindex) {
-   gui_window_t *mainwindow = api_get_window();
-   if(!mainwindow)
-      return NULL;
-   if(cindex == -1)
-      return mainwindow;
-   // get child window
-   if(cindex < 0 || cindex >= mainwindow->child_count)
-      return NULL;
-
-   return mainwindow->children[cindex]; // note: guaranteed not to be closed
 }
 
 static inline int api_validate_str(char *str, int maxlen) {
@@ -172,9 +160,9 @@ static inline registers_t *api_return_regs(registers_t *regs, task_state_t *task
 void api_write_string(registers_t *regs) {
    // write ebx
    // IN ebx str
-   // IN ecx window/-1
+   // IN ecx window
    char *out = (char*)regs->ebx;
-   
+
    int len = api_validate_str(out, API_WRITESTR_MAX_LENGTH);
    if(len == -1) return; // invalid buffer
    bool truncate = false;
@@ -195,7 +183,7 @@ void api_write_string(registers_t *regs) {
       return;
    }
    // write to specified window
-   gui_window_t *window = api_get_cwindow(regs->ecx);
+   window_t *window = window_from_handle(get_current_process(), regs->ecx, KOBJ_RIGHT_WRITE);
    if(!window) {
       debug_printf("api_write_string: invalid window index %i\n", regs->ecx);
       api_write_to_task(out);
@@ -214,10 +202,10 @@ void api_write_string_at(registers_t *regs) {
    // IN: ecx = x
    // IN: edx = y
    // IN: esi = colour (-1 for window colour)
-   // IN: edi = cindex (-1 for main window)
+   // IN: edi = window handle
    char *str = (char*)regs->ebx;
    if(api_validate_str(str, 256) < 0) return;
-   gui_window_t *window = api_get_cwindow(regs->edi);
+   window_t *window = window_from_handle(get_current_process(), regs->edi, KOBJ_RIGHT_WRITE);
    if(!window) return;
    int colour = regs->esi;
    if(colour == -1)
@@ -234,12 +222,12 @@ void api_yield(registers_t *regs) {
 }
 
 void api_return_framebuffer(registers_t *regs) {
-   // IN: ebx = window index or -2 for screen surface
+   // IN: ebx = window handle or -1 for screen surface
    // OUT: ebx = framebuffer address (NULL for screen surface)
    // OUT: ecx = width
    // OUT: edx = height
    // NULL ebx on fail
-   if(regs->ebx == (uint32_t)-2) {
+   if(regs->ebx == (uint32_t)-1) {
       // screen surface
       regs->ebx = 0;
       regs->ecx = gui_get_width();
@@ -249,7 +237,7 @@ void api_return_framebuffer(registers_t *regs) {
 
    int w = regs->ebx;
    regs->ebx = (uint32_t)NULL;
-   gui_window_t *window = api_get_cwindow(w);
+   window_t *window = window_from_handle(get_current_process(), w, KOBJ_RIGHT_READ);
    if(!window) return;
    uint32_t framebuffer = (uint32_t)window->framebuffer;
    uint32_t size = window->framebuffer_size;
@@ -269,9 +257,9 @@ void api_return_framebuffer(registers_t *regs) {
 }
 
 void api_return_window_width(registers_t *regs) {
-   // IN: ebx = window index
+   // IN: ebx = window handle
    // OUT: ebx = framebuffer width
-   gui_window_t *window = api_get_cwindow(regs->ebx);
+   window_t *window = window_from_handle(get_current_process(), regs->ebx, KOBJ_RIGHT_READ);
    if(!window) {
       regs->ebx = 0;
       return;
@@ -280,9 +268,9 @@ void api_return_window_width(registers_t *regs) {
 }
 
 void api_return_window_height(registers_t *regs) {
-   // IN: ebx = window index
+   // IN: ebx = window handle
    // OUT: ebx = framebuffer height
-   gui_window_t *window = api_get_cwindow(regs->ebx);
+   window_t *window = window_from_handle(get_current_process(), regs->ebx, KOBJ_RIGHT_READ);
    if(!window) {
       regs->ebx = 0;
       return;
@@ -291,8 +279,8 @@ void api_return_window_height(registers_t *regs) {
 }
 
 void api_redraw_window(registers_t *regs) {
-   // IN: ebx = window index
-   gui_window_t *window = api_get_cwindow(regs->ebx);
+   // IN: ebx = window handle
+   window_t *window = window_from_handle(get_current_process(), regs->ebx, KOBJ_RIGHT_WRITE);
    if(!window) return;
    window->needs_redraw = true;
    gui_draw_window(get_window_index_from_pointer(window));
@@ -303,9 +291,9 @@ void api_redraw_region(registers_t *regs) {
    // IN: ecx = y
    // IN: edx = width
    // IN: esi = height
-   // IN: edi = window
+   // IN: edi = window handle
 
-   gui_window_t *window = api_get_cwindow(regs->edi);
+   window_t *window = window_from_handle(get_current_process(), regs->edi, KOBJ_RIGHT_WRITE);
    if(!window) return;
 
    window_draw_content_region(window, regs->ebx, regs->ecx, regs->edx, regs->esi, true);
@@ -322,9 +310,9 @@ void api_end_task(registers_t *regs) {
 void api_wm_override(registers_t *regs) {
    // IN: ebx - wm_action_t action
    // IN: ecx - callback function address
-   // IN: edx - window cindex
+   // IN: edx - window handle
    // OUT: ebx - bool success
-   gui_window_t *window = api_get_cwindow(regs->edx);
+   window_t *window = window_from_handle(get_current_process(), regs->edx, KOBJ_RIGHT_CONTROL);
    if(!window) {
       regs->ebx = 0;
       return;
@@ -393,8 +381,8 @@ void api_draw_bmp(registers_t *regs) {
    // IN: edx = y
    // IN: esi = scale
    // IN: edi = white is transparent
-   if(get_current_task_window() < 0) return;
-   gui_window_t *window = &gui_get_windows()[get_current_task_window()];
+   window_t *window = api_get_window();
+   if(!window) return;
    if(!api_validate_mem((void*)regs->ebx, sizeof(bmp_header_t)+sizeof(bmp_info_t), false))
       return;
    int size = bmp_filesize((uint8_t*)regs->ebx);
@@ -406,8 +394,8 @@ void api_draw_bmp(registers_t *regs) {
 }
 
 void api_clear_window(registers_t *regs) {
-   // IN: ebx = window cindex
-   gui_window_t *window = api_get_cwindow(regs->ebx);
+   // IN: ebx = window handle
+   window_t *window = window_from_handle(get_current_process(), regs->ebx, KOBJ_RIGHT_WRITE);
    if(!window) return;
    window_clearbuffer(window, window->bgcolour);
    window->text_index = 0;
@@ -587,12 +575,11 @@ void api_launch_task(registers_t *regs) {
 
 void api_set_window_title(registers_t *regs) {
    // IN: ebx = title
-   // IN: ecx = window child index
-   int cindex = regs->ecx;
+   // IN: ecx = window handle
    char *title = (char*)regs->ebx;
    if(api_validate_str(title, 20) < 0) return;
 
-   gui_window_t *window = api_get_cwindow(cindex);
+   window_t *window = window_from_handle(get_current_process(), regs->ecx, KOBJ_RIGHT_CONTROL);
    if(!window) return;
    strcpy(window->title, title);
    window_draw_outline(window, true);
@@ -936,17 +923,17 @@ void api_rename(registers_t *regs) {
 
 void api_create_scrollbar(registers_t *regs) {
    // IN: ebx - callback (int deltaY, int offsetY)
-   // IN: ecx - window cindex
-   gui_window_t *window = api_get_cwindow(regs->ecx);
+   // IN: ecx - window handle
+   window_t *window = window_from_handle(get_current_process(), regs->ecx, KOBJ_RIGHT_CONTROL);
    if(!window) return;
    window_create_scrollbar(window, (void*)regs->ebx);
 }
 
 void api_set_scrollable_height(registers_t *regs) {
    // IN: ebx - height
-   // IN: ecx - window cindex
+   // IN: ecx - window handle
    // OUT: ebx - new window width (not including scrollbar)
-   gui_window_t *window = api_get_cwindow(regs->ecx);
+   window_t *window = window_from_handle(get_current_process(), regs->ecx, KOBJ_RIGHT_CONTROL);
    if(!window) return;
    task_state_t *task = get_current_task_state();
    bool was_in_routine = task->routine != E_NONE;
@@ -956,22 +943,23 @@ void api_set_scrollable_height(registers_t *regs) {
 
 void api_scroll_to(registers_t *regs) {
    // IN: ebx - y
-   // IN: ecx - window cindex
-   window_scroll_to(regs, api_get_cwindow(regs->ecx), regs->ebx);
+   // IN: ecx - window handle
+   window_t *window = window_from_handle(get_current_process(), regs->ecx, KOBJ_RIGHT_CONTROL);
+   window_scroll_to(regs, window, regs->ebx);
 }
 
 void api_set_window_size(registers_t *regs) {
    // IN: ebx width
    // IN: ecx height
-   // IN: edx window
+   // IN: edx window handle
    // doesn't call resize function
    int width = regs->ebx;
    int height = regs->ecx + TITLEBAR_HEIGHT;
-   int w = regs->edx;
+   handle_t w = regs->edx;
 
    if(width < 20 || height < 20) return;
 
-   gui_window_t *window = api_get_cwindow(w);
+   window_t *window = window_from_handle(get_current_process(), w, KOBJ_RIGHT_CONTROL);
    if(!window) return;
    rect_t old_bounds = {.w = window->width + 3, .h = window->height + 3, .x = window->x - 1, .y = window->y - 1};
    bool minimised = window->minimised;
@@ -999,72 +987,79 @@ void api_get_font_info(registers_t *regs) {
 void api_create_window(registers_t *regs) {
    // IN ebx: width
    // IN ecx: height
-   // OUT ebx: child index (-1 for main, -2 on failure)
+   // OUT: ebx: handle
    int width = regs->ebx;
    int height = regs->ecx;
    if(width < 50) width = 50;
    if(height < 50) height = 50;
 
-   gui_window_t *parent = api_get_window();
-   // todo: reuse slots
-   if(parent && parent->child_count == W_CHILDCOUNT) {
-      regs->ebx = -2;
-      return;
+   regs->ebx = -1;
+
+   process_t *process = get_current_process();
+   window_t *parent = api_get_window();
+   int child_index;
+   if(parent) {
+      child_index = window_find_child_slot(parent);
+      if(child_index < 0) return; // no free child slots
    }
    int i = windowmgr_add();
-   if(i < 0) {
-      regs->ebx = -2;
+   if(i < 0) return;
+
+   window_t *window = getWindow(i);
+   if(!window_resize(regs, window, width, height, true)) {
+      window_close(i, false);
       return;
    }
-   gui_window_t *newwindow = getWindow(i);
-   window_removefuncs(newwindow);
-   int r;
-   if(parent) {
-      r = parent->child_count;
-      parent->children[r] = newwindow;
-      parent->child_count++;
-      newwindow->parent = parent;
-   } else {
-      get_current_task_state()->process->window = i;
-      r = -1;
+
+   handle_t h = window_get_handle(process, window);
+   if(h < 0) {
+      window_close(i, false);
+      return;
    }
-   window_resize(regs, newwindow, width, height, true);
+
+   window->owner = process;
+   window->owner_pid = process->uid;
+   window_removefuncs(window);
    windowmgr_focus_swap(NULL);
    setSelectedWindowIndex(i);
-   window_draw_outline(newwindow, false);
-   regs->ebx = r;
+   window_draw_outline(window, false);
+
+   if(parent)
+      window_add_child(parent, window, child_index);
+   else
+      process->window = i;
+
+   regs->ebx = h;
+}
+
+// get handle for main window
+void api_get_main_window(registers_t *regs) {
+   // OUT: ebx handle
+   regs->ebx = -1;
+   int w = get_current_process()->window;
+   if(w < 0) return;
+   window_t *window = getWindow(w);
+   handle_t h = window_get_handle(get_current_process(), window);
+   regs->ebx = h;
 }
 
 void api_close_window(registers_t *regs) {
-   // IN: ebx: child index
+   // IN: ebx: window handle
    // OUT ebx: bool success
-   int cindex = regs->ebx;
-   gui_window_t *mainwindow = api_get_window();
-   if(!mainwindow) {
-      regs->ebx = 0;
-      return;
-   }
-   int w = get_current_task_state()->process->window;
-   if(cindex == -1) {
-      // close main window and all children without killing task
-      window_close(w, false);
-      gui_redrawall();
-      regs->ebx = 1;
-      return;
-   }
-   // close child window
-   if(cindex < 0 || cindex >= mainwindow->child_count) {
-      regs->ebx = 0;
-      return;
-   }
-   gui_window_t *window = mainwindow->children[cindex];
+   handle_t w = regs->ebx;
+   regs->ebx = 0;
+   window_t *window = window_from_handle(get_current_process(), w, KOBJ_RIGHT_CONTROL);
+   if(!window) return;
    int index = get_window_index_from_pointer(window);
    window->minimised = true;
    rect_t old_bounds = {.w = window->width + 3, .h = window->height + 3, .x = window->x - 1, .y = window->y - 1};
    windowmgr_redraw_rect(old_bounds);
+   bool has_children = window->child_count > 0;
    window_close(index, false);
-   mainwindow->children[cindex] = NULL;
-   if(!getSelectedWindow())
+   if(has_children)
+      gui_redrawall();
+   window_t *mainwindow = api_get_window();
+   if(!getSelectedWindow() && mainwindow)
       window_minimise(mainwindow, false);
    regs->ebx = 1;
 }
@@ -1266,9 +1261,9 @@ void api_get_setting(registers_t *regs) {
 
 void api_get_window_setting(registers_t *regs) {
    // IN: ebx setting index
-   // IN: ecx window
+   // IN: ecx window handle
    // OUT: ebx value
-   gui_window_t *window = api_get_cwindow(regs->ecx);
+   window_t *window = window_from_handle(get_current_process(), regs->ecx, KOBJ_RIGHT_READ);
    if(!window) return;
    switch(regs->ebx) {
       case W_SETTING_BGCOLOUR:
@@ -1283,8 +1278,8 @@ void api_get_window_setting(registers_t *regs) {
 void api_set_window_setting(registers_t *regs) {
    // IN: ebx setting index
    // IN: ecx value
-   // IN: edx window
-   gui_window_t *window = api_get_cwindow(regs->edx);
+   // IN: edx window handle
+   window_t *window = window_from_handle(get_current_process(), regs->edx, KOBJ_RIGHT_CONTROL);
    if(!window) return;
    switch(regs->ebx) {
       case W_SETTING_BGCOLOUR:
@@ -1299,8 +1294,8 @@ void api_set_window_setting(registers_t *regs) {
 void api_set_window_position(registers_t *regs) {
    // IN: ebx x
    // IN: ecx y
-   // IN: edx window
-   gui_window_t *window = api_get_cwindow(regs->edx);
+   // IN: edx window handle
+   window_t *window = window_from_handle(get_current_process(), regs->edx, KOBJ_RIGHT_CONTROL);
    if(!window) return;
    rect_t old_bounds = {.w = window->width + 3, .h = window->height + 3, .x = window->x - 1, .y = window->y - 1};
    int x = regs->ebx;
@@ -1322,10 +1317,10 @@ void api_set_window_position(registers_t *regs) {
 }
 
 void api_get_window_position(registers_t *regs) {
-   // IN: ebx window
+   // IN: ebx window handle
    // OUT: ebx x
    // OUT: ecx y
-   gui_window_t *window = api_get_cwindow(regs->ebx);
+   window_t *window = window_from_handle(get_current_process(), regs->ebx, KOBJ_RIGHT_READ);
    if(!window) return;
    regs->ebx = window->x;
    regs->ecx = window->y;
@@ -1333,8 +1328,8 @@ void api_get_window_position(registers_t *regs) {
 
 void api_set_window_minimised(registers_t *regs) {
    // IN: ebx bool minimised
-   // IN: ecx window
-   gui_window_t *window = api_get_cwindow(regs->ecx);
+   // IN: ecx window handle
+   window_t *window = window_from_handle(get_current_process(), regs->ecx, KOBJ_RIGHT_CONTROL);
    if(!window) return;
    window_minimise(window, (bool)regs->ebx);
 }
@@ -1348,7 +1343,7 @@ void api_focus_process(registers_t *regs) {
    if(!process) return;
    int w = process->window;
    if(w < 0 || w >= MAX_WINDOWS) return;
-   gui_window_t *window = getWindow(w);
+   window_t *window = getWindow(w);
    if(window->closed) return;
    window_minimise(window, false);
    regs->ebx = 1;

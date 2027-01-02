@@ -288,7 +288,7 @@ void cmd_free(char *arg) {
 void cmd_reset() {
    for(uint32_t i = 0; i < state.variables.size; i++) {
       map_entry_t *entry = &state.variables.table[i];
-      if(entry->occupied) {
+      if(entry->occupied && !entry->deleted) {
          cmd_free(entry->key);
       }
    }
@@ -503,7 +503,7 @@ void cmd_clear() {
 void cmd_getvars() {
    for(uint32_t i = 0; i < state.variables.size; i++) {
       map_entry_t *entry = &state.variables.table[i];
-      if(entry->occupied) {
+      if(entry->occupied && !entry->deleted) {
          printf("Key: %s\n", entry->key);
          var_t *var = entry->value;
          printf("Type %i\n", var->type);
@@ -587,8 +587,9 @@ int main(int argc, char **args) {
    memset(&state, 0, sizeof(interp_state_t));
 
    // interp window
+   handle_t w = get_main_window();
    printf("f3BASIC interpreter\n");
-   wm_override(WM_CHECKCMD, &line_callback, -1);
+   wm_override(WM_CHECKCMD, &line_callback, w);
    set_window_title("f3BASIC");
 
    // output window
@@ -596,7 +597,7 @@ int main(int argc, char **args) {
    if(!dialog_init(dialog, create_window(340, 240)))
       return 1;
    dialog_set_title(dialog, "f3BASIC output");
-   set_window_minimised(false, -1); // focus interp window
+   set_window_minimised(false, w); // focus interp window
    
    state.wo_count = 0;
    state.in_func = false;

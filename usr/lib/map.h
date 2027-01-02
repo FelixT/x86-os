@@ -11,6 +11,7 @@ typedef struct {
    char key[KEY_MAX_LEN+1];
    void *value;
    bool occupied;
+   bool deleted;
 } map_entry_t;
 
 typedef struct {

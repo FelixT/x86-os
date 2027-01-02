@@ -50,10 +50,10 @@ void text_keypress(wo_t *wo, uint16_t c, int window) {
    if(height != wo->height) {
       wo->height = height;
       content_height = height + 25;
-      set_content_height(content_height, -1);
+      set_content_height(content_height, get_main_window());
       int row, col;
       textarea_get_pos_from_index(wo, get_textarea(wo)->cursor_pos, &row, &col);
-      scroll_to(25 + row*(get_font_info().height + get_font_info().padding) + 6, -1);
+      scroll_to(25 + row*(get_font_info().height + get_font_info().padding) + 6, get_main_window());
       clear();
       ui_redraw(ui);
    }
@@ -88,7 +88,7 @@ void load_file(char *filepath) {
    clear();
    ui_redraw(ui);
    content_height = wo_text->height + 25;
-   set_content_height(content_height, -1);
+   set_content_height(content_height, get_main_window());
 }
 
 void path_return(wo_t *wo, int window) {
@@ -171,17 +171,18 @@ void scroll(int deltaY, int offsetY, int window) {
 }
 
 int main(int argc, char **args) {
+   handle_t w = get_main_window();
    int index = get_free_dialog();
    dialog = get_dialog(index);
-   if(!dialog_init(dialog, -1))
+   if(!dialog_init(dialog, w))
       exit(1);
    dialog_set_title(dialog, "Text Edit");
    ui = dialog->ui;
    
-   wm_override(WM_RESIZE, resize, -1);
+   wm_override(WM_RESIZE, resize, w);
    clear();
 
-   create_scrollbar(&scroll, -1);
+   create_scrollbar(&scroll, w);
 
    int height = get_height();
    content_height = height;

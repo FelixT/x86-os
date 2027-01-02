@@ -515,7 +515,7 @@ __attribute__((noreturn)) void kernel_panic(void) {
    switching = false; // prevents kernel yield
    swap_pagedir(page_get_kernel_pagedir());
    setSelectedWindowIndex(0);
-   gui_window_t *window = getSelectedWindow();
+   window_t *window = getSelectedWindow();
    window->minimised = false;
    window->needs_redraw = true;
    window_draw(window, false);
@@ -525,7 +525,7 @@ __attribute__((noreturn)) void kernel_panic(void) {
       while(true) {};
    }
    setSelectedWindowIndex(popup);
-   gui_window_t *popup_window = getWindow(popup);
+   window_t *popup_window = getWindow(popup);
    window_popup_dialog(popup_window, NULL, "f3sys has crashed");
    popup_window->x = 5;
    popup_window->y = MENUBAR_HEIGHT + 5;

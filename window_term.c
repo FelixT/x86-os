@@ -26,7 +26,7 @@ void window_term_printf(char *format, ...) {
    va_start(args, format);
    vsnprintf(buffer, 512, format, args);
    va_end(args);
-   gui_window_t *selected = getSelectedWindow();
+   window_t *selected = getSelectedWindow();
    gui_printf(buffer, selected->txtcolour);
 }
 
@@ -73,7 +73,7 @@ void window_term_keypress(uint16_t key, void *window) {
     || key == '=' || key == '+' || key == '|' || key == '_') {
 
       // write to current window
-      gui_window_t *selected = (gui_window_t*)window;
+      window_t *selected = (window_t*)window;
       if(selected->text_index < TEXT_BUFFER_LENGTH-1) {
          selected->text_buffer[selected->text_index] = key;
          selected->text_buffer[selected->text_index+1] = '\0';
@@ -87,7 +87,7 @@ void window_term_keypress(uint16_t key, void *window) {
 }
 
 void window_term_return(void *window) {
-   gui_window_t *selected = (gui_window_t*)window;
+   window_t *selected = (window_t*)window;
 
    // write cmd to window framebuffer
    draw_char(&(selected->surface), '>', selected->txtcolour, 1, selected->text_y);
@@ -110,24 +110,24 @@ void window_term_return(void *window) {
    } else if(selected->checkcmd_func != &window_term_checkcmd) {
       // E_CHECKCMD override
       if(selected->checkcmd_func != NULL) {
-         int taskIndex = get_task_from_window(getSelectedWindowIndex());
-         if(taskIndex < 0) return;
-         task_state_t *task = &gettasks()[taskIndex];
-         vm_region_t *region = process_alloc_vm(task->process, VM_CHECKCMD, TEXT_BUFFER_LENGTH, 0, NULL);
+         process_t *process = process_from_window(selected);
+         if(!process) return;
+         vm_region_t *region = process_alloc_vm(process, VM_CHECKCMD, TEXT_BUFFER_LENGTH, 0, NULL);
          if(!region) return;
          paddr_t buffer = page_alloc(TEXT_BUFFER_LENGTH);
          if(!buffer) {
-            process_unmap_vm(task->process, region->vaddr);
+            process_unmap_vm(process, region->vaddr);
             return;
          }
          strcpy_fixed(kmem_virt(buffer), selected->text_buffer, selected->text_index);
          ((char*)kmem_virt(buffer))[selected->text_index] = '\0';
          uint32_t args[1] = { region->vaddr };
-         if(!map_size(task->process->page_dir, buffer, region->vaddr, region->size, 1, 0, 0)) {
-            process_unmap_vm(task->process, region->vaddr);
+         if(!map_size(process->page_dir, buffer, region->vaddr, region->size, 1, 0, 0)) {
+            process_unmap_vm(process, region->vaddr);
             kfree(kmem_virt(buffer));
             return;
          }
+         task_state_t *task = process->threads[0];
          if(!wm_call_subroutine(task, E_CHECKCMD, (uint32_t)selected->checkcmd_func, args, 1)) {
             process_unmap_vm(task->process, region->vaddr); // also frees buffer
          }
@@ -144,7 +144,7 @@ void window_term_return(void *window) {
 }
 
 void window_term_backspace(void *window) {
-   gui_window_t *selected = (gui_window_t*)window;
+   window_t *selected = (window_t*)window;
    if(selected->text_index > 0) {
       selected->text_index--;
       selected->text_x-=getFont()->width+getFont()->padding;
@@ -155,7 +155,7 @@ void window_term_backspace(void *window) {
 }
 
 void window_term_uparrow(void *window) {
-   gui_window_t *selected = (gui_window_t*)window;
+   window_t *selected = (window_t*)window;
 
    selected->cmd_history_pos++;
    if(selected->cmd_history_pos == CMD_HISTORY_LENGTH)
@@ -169,7 +169,7 @@ void window_term_uparrow(void *window) {
 }
 
 void window_term_downarrow(void *window) {
-   gui_window_t *selected = (gui_window_t*)window;
+   window_t *selected = (window_t*)window;
 
    selected->cmd_history_pos--;
 
@@ -188,7 +188,7 @@ void window_term_downarrow(void *window) {
 }
 
 void window_term_draw(void *window) {
-   gui_window_t *selected = (gui_window_t*)window;
+   window_t *selected = (window_t*)window;
    surface_t *surface = gui_get_surface();
 
    int maxchars = (selected->width - getFont()->padding*2) / (getFont()->width+getFont()->padding) - 1;
@@ -213,7 +213,7 @@ void window_term_draw(void *window) {
 }
 
 void window_term_clear(void *window) {
-   gui_window_t *selected = (gui_window_t*)window;
+   window_t *selected = (window_t*)window;
    window_clearbuffer(selected, selected->bgcolour);
    selected->text_x = getFont()->padding;
    selected->text_y = getFont()->padding;
@@ -237,7 +237,7 @@ void term_cmd_help() {
    window_term_printf("  TIME\n");
 }
 
-void term_cmd_clear(gui_window_t *selected) {
+void term_cmd_clear(window_t *selected) {
    window_term_clear((void*)selected);
 }
 
@@ -500,11 +500,11 @@ void term_cmd_handles(char *arg) {
    if(!task->enabled) return;
    process_t *process = task->process;
    window_term_printf("Process %u - %i handles\n", process->uid, task->process->kobj_count);
-   char *handle_types[] = {"dma", "pci", "shared", "file", "port", "conn", "process", "timer"};
+   char *handle_types[] = {"dma", "pci", "shared", "file", "port", "conn", "process", "timer", "window"};
    for(int i = 0; i < PROCESS_MAX_KOBJ; i++) {
       kobj_ref_t *ref = task->process->kobj[i];
       if(!ref || !ref->inst) continue;
-      window_term_printf("%i (%i) - inst %u type %i (%s) refcount %i\n", i, i | (KOBJ_HANDLE_CHECK(ref->uid) << 16), ref->inst->uid, ref->inst->obj->type, handle_types[ref->inst->obj->type], ref->inst->ref_count);
+      window_term_printf("%i (%i) - inst %u type %i (%s) refcount %i\n", i, KOBJ_HANDLE_MAKE(i, ref->uid), ref->inst->uid, ref->inst->obj->type, handle_types[ref->inst->obj->type], ref->inst->ref_count);
    }
 }
 
@@ -553,7 +553,7 @@ void term_cmd_default(char *command) {
 }
 
 void window_term_checkcmd(void *window) {
-   gui_window_t *selected = (gui_window_t*)window;
+   window_t *selected = (window_t*)window;
    //char *command = selected->text_buffer;
    selected->text_buffer[selected->text_index] = '\0';
 

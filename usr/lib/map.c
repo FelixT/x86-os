@@ -32,15 +32,27 @@ uint32_t hash_fnv1a(const char *key) {
 void map_insert(map_t *map, const char *key, void *value) {
    uint32_t index = hash_fnv1a(key) & (map->size - 1);
    uint32_t start = index;
+   uint32_t deleted = map->size;
    
    while(map->table[index].occupied) {
       if(strequ(map->table[index].key, (char*)key)) {
          // update existing
          map->table[index].value = value;
+         if(map->table[index].deleted) {
+            map->table[index].deleted = false;
+            map->count++;
+         }
          return;
       }
+      if(map->table[index].deleted)
+         deleted = index;
       index = (index + 1) & (map->size - 1);
-      if(index == start) return;  // Table full
+      if(index == start) {
+         if(deleted == map->size)
+            return; // table full
+         index = deleted;
+         break;
+      }
    }
    
    // insert new
@@ -48,6 +60,7 @@ void map_insert(map_t *map, const char *key, void *value) {
    map->table[index].key[KEY_MAX_LEN] = '\0';
    map->table[index].value = value;
    map->table[index].occupied = true;
+   map->table[index].deleted = false;
    map->count++;
 }
 
@@ -57,7 +70,7 @@ void *map_lookup(map_t *map, const char *key) {
     
    while(map->table[index].occupied) {
       if(strequ(map->table[index].key, (char*)key)) {
-         return map->table[index].value;
+         return map->table[index].deleted ? NULL : map->table[index].value;
       }
       index = (index + 1) & (map->size - 1);
       if(index == start) break;
@@ -72,7 +85,9 @@ bool map_remove(map_t *map, const char *key) {
    
    while(map->table[index].occupied) {
       if(strequ(map->table[index].key, (char*)key)) {
-         map->table[index].occupied = false;
+         if(map->table[index].deleted)
+            return false;
+         map->table[index].deleted = true;
          map->count--;
          return true;
       }

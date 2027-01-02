@@ -111,7 +111,7 @@ void gui_draw_window(int windowIndex);
 
 uint16_t *gui_get_framebuffer();
 uint32_t gui_get_framebuffer_size();
-gui_window_t *gui_get_windows();
+window_t *gui_get_windows();
 size_t gui_get_width();
 size_t gui_get_height();
 surface_t *gui_get_surface(); 

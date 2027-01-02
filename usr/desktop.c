@@ -122,7 +122,7 @@ bool load_folder(char *path) {
    int size = min(read_count, dir_size);
 
    int w = create_window(320, 180);
-   if(w < -1) {
+   if(w < 0) {
       free(dir_entries);
       return false;
    }
@@ -208,7 +208,7 @@ bool load_folder(char *path) {
 int main(int argc, char **args) {
    (void)argc;
    (void)args;
-   close_window(-1);
+   close_window(get_main_window());
 
    folder_icon = dialog_load_icon("/bmp/folder20.bmp", &folder_w, &folder_h);
    file_icon = dialog_load_icon("/bmp/file20.bmp", &file_w, &file_h);

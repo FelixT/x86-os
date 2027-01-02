@@ -108,7 +108,7 @@ void display_items() {
 
    scrollable_height = grid->height + 20;
    int w = get_width();
-   if(w != (int)set_content_height(scrollable_height, -1)) {
+   if(w != (int)set_content_height(scrollable_height, get_main_window())) {
       return;
    }
 
@@ -224,7 +224,7 @@ void path_callback(wo_t *wo, int window) {
    (void)window;
    input_t *path_data = (input_t *)wo_path->data;
 
-   scroll_to(0, -1);
+   scroll_to(0, get_main_window());
 
    char path[500];
    strcpy(path, path_data->text);
@@ -305,7 +305,7 @@ int entry_clicked(wo_t *grid, int window, int row, int col) {
 
    if(clicked_entry->type == FS_TYPE_DIR) {
       offset = 0;
-      scroll_to(0, -1);
+      scroll_to(0, get_main_window());
 
       // update path
       if(clicked_entry->filename[0] == '.') {
@@ -496,7 +496,7 @@ void keypress(uint16_t c, int window) {
       if(scroll_offset < 0) offset = 0;
       if(scroll_offset >= scrollable_height - ui->surface->height) offset = scrollable_height - ui->surface->height;
 
-      scroll_to(scroll_offset, -1);
+      scroll_to(scroll_offset, get_main_window());
    }
 
    ui_keypress(ui, c);
@@ -623,11 +623,11 @@ void view_list(wo_t *item, int index, int window) {
 }
 
 void settings() {
-   dialog_window_settings(-1, "File Manager");
+   dialog_window_settings(get_main_window(), "File Manager");
 }
 
 void quit_callback() {
-   close_window(-1);
+   close_window(get_main_window());
    exit(0);
 }
 
@@ -773,11 +773,13 @@ int main(int argc, char **args) {
    (void)args;
 
    // init
-   set_window_size(310, 210, -1);
+   set_window_size(310, 210, get_main_window());
    set_window_title("File Manager");
 
+   handle_t w = get_main_window();
+
    surface = get_surface();
-   ui = ui_init(&surface, -1);
+   ui = ui_init(&surface, w);
 
    if(argc < 2)
       strcpy(cur_path, "/");
@@ -826,15 +828,15 @@ int main(int argc, char **args) {
 
    framebuffer = (uint16_t*)(get_surface().buffer);
 
-   create_scrollbar(&scroll, -1);
-   wm_override(WM_KEYPRESS, &keypress, -1);
-   wm_override(WM_CLICK, &click, -1);
-   wm_override(WM_DRAW, 0, -1);
-   wm_override(WM_RESIZE, &resize, -1);
-   wm_override(WM_MOUSERELEASE, &release, -1);
-   wm_override(WM_HOVER, &hover, -1);
-   wm_override(WM_RIGHTCLICK, &rightclick, -1);
-   wm_override(WM_MOUSEOUT, &mouseout, -1);
+   create_scrollbar(&scroll, w);
+   wm_override(WM_KEYPRESS, &keypress, w);
+   wm_override(WM_CLICK, &click, w);
+   wm_override(WM_DRAW, 0, w);
+   wm_override(WM_RESIZE, &resize, w);
+   wm_override(WM_MOUSERELEASE, &release, w);
+   wm_override(WM_HOVER, &hover, w);
+   wm_override(WM_RIGHTCLICK, &rightclick, w);
+   wm_override(WM_MOUSEOUT, &mouseout, w);
    width = get_surface().width;
    height = get_height();
 

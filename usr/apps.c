@@ -109,7 +109,7 @@ void keypress(int c, int window) {
    else if(c == 0x101)
       scroll_to(scrollOffsetY + 10, window);
    else if(c == 0x1B) {
-      close_window(-1);
+      close_window(get_main_window());
       exit(0);
    }
    end_subroutine();
@@ -187,13 +187,13 @@ void reposition() {
    // resize window
    int height = min(480, y + 8);
    if(height != get_height()) {
-      set_window_size(surface.width, height, -1);
+      set_window_size(surface.width, height, get_main_window());
    }
-   int contentW = set_content_height(y + 8, -1);
+   int contentW = set_content_height(y + 8, get_main_window());
    surface = get_surface();
    update_widths(contentW);
 
-   scroll_to(scrollOffsetY, -1);
+   scroll_to(scrollOffsetY, get_main_window());
 }
 
 void refresh() {
@@ -220,6 +220,8 @@ int main(int argc, char **args) {
    (void)argc;
    (void)args;
 
+   handle_t w = get_main_window();
+
    set_window_title("Apps");
 
    current_apps_canvas = check_open_tasks();
@@ -237,20 +239,20 @@ int main(int argc, char **args) {
    }
    if(!read) {
       printf("Couldn't read %s folder\n", path);
-      set_window_minimised(false, -1);
+      set_window_minimised(false, get_main_window());
       return 1;
    }
    sort(entries, file_count, sizeof(fs_dir_entry_t), sort_filename);
    
-   wm_override(WM_DRAW, 0, -1);
-   wm_override(WM_CLICK, &click, -1);
-   wm_override(WM_MOUSERELEASE, &release, -1);
-   wm_override(WM_RESIZE, &resize, -1);
-   wm_override(WM_HOVER, &hover, -1);
-   wm_override(WM_KEYPRESS, &keypress, -1);
-   wm_override(WM_MOUSEOUT, &mouseout, -1);
+   wm_override(WM_DRAW, 0, w);
+   wm_override(WM_CLICK, &click, w);
+   wm_override(WM_MOUSERELEASE, &release, w);
+   wm_override(WM_RESIZE, &resize, w);
+   wm_override(WM_HOVER, &hover, w);
+   wm_override(WM_KEYPRESS, &keypress, w);
+   wm_override(WM_MOUSEOUT, &mouseout, w);
 
-   create_scrollbar(&scroll, -1);
+   create_scrollbar(&scroll, get_main_window());
    int width = 120;
 
    current_apps_canvas->x = (width-current_apps_canvas->width)/2;
@@ -304,20 +306,21 @@ int main(int argc, char **args) {
    y += grid->height;
 
    int height = min(480, y + 8);
-   set_window_size(width, height, -1);
-   int contentW = set_content_height(y + 8, -1);
+   set_window_size(width, height, get_main_window());
+   int contentW = set_content_height(y + 8, get_main_window());
 
    surface = get_surface();
-   ui = ui_init(&surface, -1);
+   ui = ui_init(&surface, w);
 
    update_widths(contentW);
 
    // move to bottom right
-   int cornerx = get_surface_w(-2).width;
-   int cornery = get_surface_w(-2).height;
+   surface_t screen = get_surface_w(-1);
+   int cornerx = screen.width;
+   int cornery = screen.height;
    int w_x = cornerx - width - 4;
    int w_y = cornery - height - 4;
-   set_window_position(w_x, w_y, -1);
+   set_window_position(w_x, w_y, get_main_window());
 
    ui_add(ui, current_apps_canvas);
    ui_add(ui, launch_label);
@@ -328,7 +331,7 @@ int main(int argc, char **args) {
    free(entries);
 
    redraw();
-   set_window_minimised(false, -1);
+   set_window_minimised(false, get_main_window());
 
    queue_event(&refresh, 100, NULL);
    

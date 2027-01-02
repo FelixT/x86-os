@@ -209,7 +209,6 @@ int get_current_task();
 task_state_t *get_current_task_state();
 process_t *get_current_process();
 page_dir_entry_t *get_current_task_pagedir();
-int get_task_from_window(int windowIndex);
 int get_free_task_index();
 void task_unreserve(int task);
 process_t *process_from_uid(uint32_t uid);
@@ -225,7 +224,7 @@ void tss_init();
 void tss_df_init();
 
 void process_write_to_window(process_t *process, char *out, bool children);
-void task_reset_windows(int task);
+void task_reset_windows(int task, bool release);
 
 bool task_addr_demand_paged(process_t *process, uint32_t addr);
 int task_validate_str(process_t *process, char *str, int maxlen);

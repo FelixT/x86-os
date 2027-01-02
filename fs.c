@@ -559,7 +559,7 @@ int fs_write(fs_file_t *file, uint8_t *buffer, uint32_t size, int task) {
 }
 
 // notify window->read_task of read
-void fs_read_window_callback(gui_window_t *window, bool eof) {
+void fs_read_window_callback(window_t *window, bool eof) {
    char *user_buffer = window->read_buffer;
    int read_task = window->read_task;
    window->read_task = -1;
@@ -593,7 +593,7 @@ void fs_read_window_callback(gui_window_t *window, bool eof) {
 
 int fs_read(fs_file_t *file, void *buffer, size_t size, int task) {
    if(file->type == FS_TYPE_TERM) {
-      gui_window_t *window = get_window_checked(file->window_index, file->window_uid);
+      window_t *window = get_window_checked(file->window_index, file->window_uid);
       if(!window) {
          debug_printf("FS: error reading from window %i\n", file->window_index);
          return FS_ERROR;

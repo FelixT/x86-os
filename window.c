@@ -18,7 +18,7 @@
 
 // window action handlers
 
-void window_drag(gui_window_t *window, int x, int y, int relX, int relY) {
+void window_drag(window_t *window, int x, int y, int relX, int relY) {
    // drag inside window
 
    // check windowobjs
@@ -32,21 +32,21 @@ void window_drag(gui_window_t *window, int x, int y, int relX, int relY) {
    }
 
    // call drag func
-   if(window->drag_func == NULL) return;
-   int taskIndex = get_task_from_window(get_window_index_from_pointer(window));
-   if(taskIndex == -1) {
+   if(!window->drag_func) return;
+   process_t *process = process_from_window(window);
+   if(!process) {
       // call as kernel
       window->drag_func(x, y);
    } else {
       // calling function as task
-      task_state_t *task = &gettasks()[taskIndex];
-      uint32_t args[3] = { x, y, get_cindex_from_window(task, window) };
+      task_state_t *task = process->threads[0];
+      uint32_t args[3] = { x, y, window_get_handle(process, window) };
       wm_call_subroutine(task, E_DRAGGED, (uint32_t)(window->drag_func), args, 3);
    }
 }
 
 // only called if window is already selected
-void window_click(gui_window_t *window, int x, int y) {
+void window_click(window_t *window, int x, int y) {
    // check if we clicked on window object
    int clicked_index = -1;
    for(int i = 0; i < window->window_object_count; i++) {
@@ -73,22 +73,21 @@ void window_click(gui_window_t *window, int x, int y) {
    }
 
    // call click_func
-   if(window->click_func == NULL) return;
+   if(!window->click_func) return;
 
-   // switch to task
-   int taskIndex = get_task_from_window(get_window_index_from_pointer(window));
-   if(taskIndex == -1) {
+   process_t *process = process_from_window(window);
+   if(!process) {
       // call as kernel
       window->click_func(x, y);
    } else {
       // calling as task
-      task_state_t *task = &gettasks()[taskIndex];
-      uint32_t args[3] = { x, y, get_cindex(task) };
+      task_state_t *task = process->threads[0];
+      uint32_t args[3] = { x, y, window_get_handle(process, window) };
       wm_call_subroutine(task, E_CLICK, (uint32_t)(window->click_func), args, 3);
    }
 }
 
-void window_keypress(gui_window_t *window, uint16_t c) {
+void window_keypress(window_t *window, uint16_t c) {
    // check if we have a window object selected
    for(int i = 0; i < window->window_object_count; i++) {
       windowobj_t *wo = window->window_objects[i];
@@ -101,31 +100,29 @@ void window_keypress(gui_window_t *window, uint16_t c) {
 
    if(!window->keypress_func) return;
 
-   int taskIndex = get_task_from_window(get_window_index_from_pointer(window));
-
-   if(taskIndex == -1 || window->keypress_func == &window_term_keypress) {
+   process_t *process = process_from_window(window);
+   if(!process || window->keypress_func == &window_term_keypress) {
       // launch into function directly as kernel
       (*(window->keypress_func))(c, window);
    } else {
       // run as task
-      task_state_t *task = &gettasks()[taskIndex];
-      uint32_t args[2] = { c, get_cindex(task) };
+      task_state_t *task = process->threads[0];
+      uint32_t args[2] = { c, window_get_handle(process, window) };
       wm_call_subroutine(task, E_KEYPRESS, (uint32_t)(window->keypress_func), args, 2);
    }
 }
 
-void window_keyrelease(gui_window_t *window, uint16_t c) {
+void window_keyrelease(window_t *window, uint16_t c) {
    // keyrelease func
    if(!window->keyrelease_func) return;
-   int taskIndex = get_task_from_window(get_window_index_from_pointer(window));
-   if(taskIndex < 0) return;
-   task_state_t *task = &gettasks()[taskIndex];
-
-   uint32_t args[2] = { c, get_cindex(task) };
+   process_t *process = process_from_window(window);
+   if(!process) return;
+   task_state_t *task = process->threads[0];
+   uint32_t args[2] = { c, window_get_handle(process, window) };
    wm_call_subroutine(task, E_KEYRELEASE, (uint32_t)(window->keyrelease_func), args, 2);
 }
 
-void window_mousemove(gui_window_t *window, int x, int y) {
+void window_mousemove(window_t *window, int x, int y) {
    // check window objects
    for(int i = 0; i < window->window_object_count; i++) {
       windowobj_t *wo = window->window_objects[i];
@@ -157,22 +154,21 @@ void window_mousemove(gui_window_t *window, int x, int y) {
 
    // call hover function
    if(window->hover_func) {
-      int task = get_task_from_window(get_window_index_from_pointer(window));
-      if(task < 0) return;
-      task_state_t *task_state = &gettasks()[task];
-      uint32_t args[3] = { x, y, get_cindex_from_window(task_state, window) };
-      wm_call_subroutine(task_state, E_HOVER, (uint32_t)(window->hover_func), args, 3);
+      process_t *process = process_from_window(window);
+      if(!process) return;
+      task_state_t *task = process_from_window(window)->threads[0];
+      uint32_t args[3] = { x, y, window_get_handle(process, window) };
+      wm_call_subroutine(task, E_HOVER, (uint32_t)(window->hover_func), args, 3);
    }
 }
 
-void window_mouseout(gui_window_t *window) {
-   if(!window->resized && window->mouseout_func) {
+void window_mouseout(window_t *window) {
+   process_t *process = process_from_window(window);
+   if(!window->resized && window->mouseout_func && process) {
       // call mouseout routine
-      int task = get_task_from_window(get_window_index_from_pointer(window));
-      if(task < 0) return;
-      task_state_t *task_state = &gettasks()[task];
-      uint32_t args[1] = { get_cindex_from_window(task_state, window) };
-      wm_call_subroutine(task_state, E_MOUSEOUT, (uint32_t)(window->mouseout_func), args, 1);
+      task_state_t *task = process->threads[0];
+      uint32_t args[1] = { window_get_handle(process, window) };
+      wm_call_subroutine(task, E_MOUSEOUT, (uint32_t)(window->mouseout_func), args, 1);
    }
    // set all window objs as not hovered
    for(int i = 0; i < window->window_object_count; i++) {
@@ -189,27 +185,24 @@ void window_mouseout(gui_window_t *window) {
    }
 }
 
-bool window_rightclick(gui_window_t *window, int x, int y) {
+bool window_rightclick(window_t *window, int x, int y) {
    if(!window->rightclick_func) return false;
    // switch to task
-   int taskIndex = get_task_from_window(get_window_index_from_pointer(window));
-   if(taskIndex > -1) {
-      task_state_t *task = &gettasks()[taskIndex];
-      uint32_t args[3] = { x, y, get_cindex(task) };
-      wm_call_subroutine(task, E_RIGHTCLICK, (uint32_t)(window->rightclick_func), args, 3);
-      return true;
-   }
-   return false;
+   process_t *process = process_from_window(window);
+   if(!process) return false;
+   task_state_t *task = process->threads[0];
+   uint32_t args[3] = { x, y, window_get_handle(process, window) };
+   wm_call_subroutine(task, E_RIGHTCLICK, (uint32_t)(window->rightclick_func), args, 3);
+   return true;
 }
 
-void window_release(gui_window_t *window, int x, int y) {
+void window_release(window_t *window, int x, int y) {
    // call mouse release func if exists
-   int index = get_window_index_from_pointer(window);
-   int task = get_task_from_window(index);
-   if(task > -1 && window->release_func) {
-      task_state_t *task_state = &gettasks()[task];
-      uint32_t args[3] = { x, y, get_cindex_from_window(task_state, window) };
-      wm_call_subroutine(task_state, E_RELEASE, (uint32_t)(window->release_func), args, 3);
+   process_t *process = process_from_window(window);
+   if(process && window->release_func) {
+   task_state_t *task = process->threads[0];
+      uint32_t args[3] = { x, y, window_get_handle(process, window) };
+      wm_call_subroutine(task, E_RELEASE, (uint32_t)(window->release_func), args, 3);
    }
 
    // check windowobjs
@@ -239,13 +232,13 @@ void window_writestrat(char *c, uint16_t colour, int x, int y, int windowIndex) 
    }
 }
 
-void window_clearbuffer(gui_window_t *window, uint16_t colour) {
+void window_clearbuffer(window_t *window, uint16_t colour) {
    memset16(window->surface.buffer, colour, window->surface.width*(window->surface.height));
 }
 
 void window_drawchar(char c, uint16_t colour, int windowIndex) {
 
-   gui_window_t *selected = &(gui_get_windows()[windowIndex]);
+   window_t *selected = &(gui_get_windows()[windowIndex]);
 
    if(c == '\n') {
       selected->text_x = getFont()->padding;
@@ -311,7 +304,7 @@ void window_writeuint(uint32_t num, uint16_t colour, int windowIndex) {
 }
 
 // scroll window content by 1 row of text
-void window_scroll(gui_window_t *window) {
+void window_scroll(window_t *window) {
    uint16_t *terminal_buffer = window->surface.buffer;
 
    int scrollY = getFont()->height+getFont()->padding_y;
@@ -325,7 +318,7 @@ void window_scroll(gui_window_t *window) {
    window->text_x = getFont()->padding;
 }
 
-void window_newline(gui_window_t* window) {
+void window_newline(window_t* window) {
    window->text_x = getFont()->padding;
    window->text_y += getFont()->height + getFont()->padding;
 
@@ -340,7 +333,7 @@ void window_newline(gui_window_t* window) {
 
 // windowobj functions
 
-windowobj_t *window_create_button(gui_window_t *window, int x, int y, char *text, void (*func)(void *windowobj, int x, int y)) {
+windowobj_t *window_create_button(window_t *window, int x, int y, char *text, void (*func)(void *windowobj, int x, int y)) {
    windowobj_t *button = kmalloc(sizeof(windowobj_t));
    windowobj_init(button, &window->surface);
    button->type = WO_BUTTON;
@@ -360,7 +353,7 @@ windowobj_t *window_create_button(gui_window_t *window, int x, int y, char *text
    return button;
 }
 
-windowobj_t *window_create_text(gui_window_t *window, int x, int y, char *text) {
+windowobj_t *window_create_text(window_t *window, int x, int y, char *text) {
    windowobj_t *textobj = kmalloc(sizeof(windowobj_t));
    windowobj_init(textobj, &window->surface);
    textobj->type = WO_TEXT;
@@ -387,7 +380,7 @@ windowobj_t *window_create_text(gui_window_t *window, int x, int y, char *text) 
 
 // window scroll functions
 
-static void window_default_scroll(int deltaY, gui_window_t *window) {
+static void window_default_scroll(int deltaY, window_t *window) {
    // scroll every object by deltaY
    for(int i = 0; i < window->window_object_count; i++) {
       windowobj_t *wo = window->window_objects[i];
@@ -399,20 +392,20 @@ static void window_default_scroll(int deltaY, gui_window_t *window) {
    window_draw(window, true);
 }
 
-void window_scroll_do_callback(void *regs, gui_window_t *window, int deltaY) {
+void window_scroll_do_callback(void *regs, window_t *window, int deltaY) {
    void *callback = window->scrollbar->return_func;
    if(!callback) {
       window_default_scroll(deltaY, window); // deprecated
       return;
    }
    int offsetY = window->scrolledY;
-   int taskIndex = get_task_from_window(get_window_index_from_pointer(window));
-   if(taskIndex == -1) {
+   process_t *process = process_from_window(window);
+   if(!process) {
       // kernel
       (*(void(*)(int, int))callback)(deltaY, offsetY);
    } else {
-      task_state_t *task = &gettasks()[taskIndex];
-      uint32_t args[3] = { deltaY, offsetY, get_cindex_from_window(task, window) };
+      task_state_t *task = process->threads[0];
+      uint32_t args[3] = { deltaY, offsetY, window_get_handle(process, window) };
       if(!regs)
          wm_call_subroutine(task, E_SCROLL, (uint32_t)(callback), args, 3);
       else
@@ -422,7 +415,7 @@ void window_scroll_do_callback(void *regs, gui_window_t *window, int deltaY) {
 
 // called from dragged scroller
 void window_scroll_update(windowobj_t *scroller) {
-   gui_window_t *window = getSelectedWindow();
+   window_t *window = getSelectedWindow();
    int track = window->height - TITLEBAR_HEIGHT - 28 - scroller->height;
    int hidden = window->scrollable_content_height - (window->height - TITLEBAR_HEIGHT);
    if(track <= 0 || hidden <= 0) return;
@@ -456,7 +449,7 @@ void window_scroll_up_callback(void *wo) {
 void window_scroll_down_callback(void *wo) {
    // handle scroll down btn
 
-   gui_window_t *window = getSelectedWindow();
+   window_t *window = getSelectedWindow();
    int visible_height = window->height - TITLEBAR_HEIGHT;
    int scrollable_height = window->scrollable_content_height;
    int hidden_height = scrollable_height - visible_height;
@@ -482,7 +475,7 @@ void window_scroll_down_callback(void *wo) {
    window_scroll_do_callback(NULL, window, deltaY);
 }
 
-void window_scroll_to(void *regs, gui_window_t *window, int y) {
+void window_scroll_to(void *regs, window_t *window, int y) {
    if(!window || !window->scrollbar) return;
    
    int scrollableHeight = window->scrollable_content_height - (window->height - TITLEBAR_HEIGHT);
@@ -504,7 +497,7 @@ void window_scroll_to(void *regs, gui_window_t *window, int y) {
    window_scroll_do_callback(regs, window, deltaY);
 }
 
-windowobj_t *window_create_scrollbar(gui_window_t *window, void (*callback)(int deltaY, int offsetY)) {
+windowobj_t *window_create_scrollbar(window_t *window, void (*callback)(int deltaY, int offsetY)) {
    // create scrollbar on right side of window
    int x = window->width - 14;
    int y = 0;
@@ -592,7 +585,7 @@ windowobj_t *window_create_scrollbar(gui_window_t *window, void (*callback)(int 
    return scrollbar;
 }
 
-void window_set_scrollable_height(registers_t *regs, gui_window_t *window, int height) {
+void window_set_scrollable_height(registers_t *regs, window_t *window, int height) {
    window->scrollable_content_height = height;
    if(!window->scrollbar) return;
    windowobj_t *scroller = (windowobj_t*)window->scrollbar->children[0];
@@ -621,27 +614,81 @@ void window_set_scrollable_height(registers_t *regs, gui_window_t *window, int h
 
    if(!resize) return;
    // call resize func if exists
-   int index = get_window_index_from_pointer(window);
-   int task = get_task_from_window(index);
-   if(!regs || task < 0 || !window->resize_func) return;
-   task_state_t *task_state = &gettasks()[task];
+   process_t *process = process_from_window(window);
+   if(!regs || !process || !window->resize_func) return;
+   task_state_t *task = process->threads[0];
    int w = window->width - (window->scrollbar && window->scrollbar->visible ? 14 : 0);
    int h = window->height - TITLEBAR_HEIGHT;
-   vm_region_t *region = window_buffer_region(task_state->process, (uint32_t)window->framebuffer);
+   vm_region_t *region = window_buffer_region(process, (uint32_t)window->framebuffer);
    if(!region) {
-      region = process_alloc_vm(task_state->process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
+      region = process_alloc_vm(process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
       if(region) {
-         if(!map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0)) {
-            process_unmap_vm(task_state->process, region->vaddr);
+         if(!map_size(process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0)) {
+            process_unmap_vm(process, region->vaddr);
             region = NULL;
          }
       }
    }
    if(!region) {
-      debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
+      debug_printf("Mapping window %i region size 0x%h to task %i failed\n", get_window_index_from_pointer(window), window->framebuffer_size, task->task_id);
       return;
    }
-   uint32_t args[4] = { region->vaddr, w, h, get_cindex_from_window(task_state, window) };
+   uint32_t args[4] = { region->vaddr, w, h, window_get_handle(process, window) };
    window_clearbuffer(window, window->bgcolour);
-   task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
+   task_call_subroutine(regs, task, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
+}
+
+// kobj functions
+
+static kobj_inst_t *window_get_inst(window_t *window) {
+   if(!window->inst) {
+      kobj_inst_t *inst = create_kobj_inst(KOBJ_WINDOW, window);
+      if(!inst)
+         return NULL;
+      kobj_add_ref(inst); // held by kernel
+      window->inst = inst;
+   }
+   return window->inst;
+}
+
+handle_t window_get_handle(process_t *owner, window_t *window) {
+   if(window->closed) return -1; // already detached, don't create a new inst
+   if(window->owner_handle >= 0)
+      return window->owner_handle;
+   kobj_inst_t *inst = window_get_inst(window);
+   if(!inst) return -1;
+   handle_t h = process_acquire_kobj(owner, inst, KOBJ_RIGHT_SAME);
+   if(h < 0) return -1;
+   window->owner_handle = h;
+   return h;
+}
+
+void window_handle_close(kobj_ref_t *ref, process_t *process, bool ending) {
+   (void)ending;
+   window_t *window = ref->inst->data;
+   if(!window) return;
+   if(window->owner != process || !window->owner || window->owner_pid != process->uid)
+      return;
+   window->owner_handle = -1;
+}
+
+// called on window close
+void window_detach_inst(window_t *window) {
+   kobj_inst_t *inst = window->inst;
+   if(!inst) return;
+   inst->data = NULL;
+   window->inst = NULL;
+   process_t *process = process_from_window(window);
+   handle_t h = window->owner_handle;
+   window->owner_handle = -1;
+   if(process && h >= 0)
+      process_release_kobj(process, h);
+   kobj_release_ref(inst); // release kernel's ref
+}
+
+window_t *window_from_handle(process_t *process, handle_t h, uint32_t rights) {
+   kobj_ref_t *ref = process_get_kobj_type(process, h, KOBJ_WINDOW);
+   if(!ref) return NULL;
+   if(ref->rights != (ref->rights|rights)) return NULL;
+   return (window_t*)ref->inst->data;
 }

@@ -117,18 +117,19 @@ int main(int argc, char **args) {
    set_window_title("Prog6");
 
    // init ui
+   handle_t w = get_main_window();
    s = get_surface();
-   ui = ui_init(&s, -1);
-   wm_override(WM_DRAW, 0, -1);
-   wm_override(WM_CLICK, &click, -1);
-   wm_override(WM_MOUSERELEASE, &release, -1);
-   wm_override(WM_KEYPRESS, &keypress, -1);
-   wm_override(WM_RESIZE, &resize, -1);
-   wm_override(WM_HOVER, &hover, -1);
-   wm_override(WM_RIGHTCLICK, &rightclick, -1);
+   ui = ui_init(&s, w);
+   wm_override(WM_DRAW, 0, w);
+   wm_override(WM_CLICK, &click, w);
+   wm_override(WM_MOUSERELEASE, &release, w);
+   wm_override(WM_KEYPRESS, &keypress, w);
+   wm_override(WM_RESIZE, &resize, w);
+   wm_override(WM_HOVER, &hover, w);
+   wm_override(WM_RIGHTCLICK, &rightclick, w);
 
-   create_scrollbar(&scroll, -1);
-   set_content_height(420, -1);
+   create_scrollbar(&scroll, w);
+   set_content_height(420, w);
 
    // create & register elements
    wo_t *btn = create_button(10, 40, 150, 20, "Test");

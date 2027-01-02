@@ -233,7 +233,7 @@ void monitor_thread() {
 void keypress(uint16_t c, int w) {
    if(dialog->ctrl_held) {
       if(c == 'r')
-         refresh_callback(NULL, -1);
+         refresh_callback(NULL, get_main_window());
       if(c == 'm')
          create_thread(&monitor_thread);
    }
@@ -244,9 +244,10 @@ void keypress(uint16_t c, int w) {
 int main(int argc, char **args) {
    (void)argc;
    (void)args;
+   handle_t w = get_main_window();
    int index = get_free_dialog();
    dialog = get_dialog(index);
-   if(!dialog_init(dialog, -1))
+   if(!dialog_init(dialog, w))
       exit(1);
    dialog_set_title(dialog, "Task Manager");
    int width = get_width();
@@ -330,7 +331,7 @@ int main(int argc, char **args) {
    clear();
    ui_redraw(dialog->ui);
 
-   wm_override(WM_KEYPRESS, &keypress, -1);
+   wm_override(WM_KEYPRESS, &keypress, w);
 
    while(true) {
       snooze();

@@ -307,6 +307,7 @@ void parse_cmd(char *buffer) {
 }
 
 void _start() {
+   handle_t w = get_main_window();
    if(!escalate()) {
       exit(1);
    }
@@ -358,8 +359,8 @@ void _start() {
       exit(1);
    }
 
-   wm_override(WM_DRAW, NULL, -1);
-   wm_override(WM_KEYPRESS, NULL, -1);
+   wm_override(WM_DRAW, NULL, w);
+   wm_override(WM_KEYPRESS, NULL, w);
 
    uint8_t buf[256];
 

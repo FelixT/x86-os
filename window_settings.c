@@ -13,7 +13,7 @@
 #include "window_popup.h"
 
 void window_settings_draw(void *w) {
-   gui_window_t *window = (gui_window_t*)w;
+   window_t *window = (window_t*)w;
    int index = get_window_index_from_pointer(window);
    window_settings_t *settings = window->state;
    if(!settings) return;
@@ -30,7 +30,7 @@ void window_settings_draw(void *w) {
 }
 
 void window_settings_redraw(void *w) {
-   gui_window_t *window = w;
+   window_t *window = w;
    window_clearbuffer(window, window->bgcolour);
    window_settings_draw(w);
    window->needs_redraw = true;
@@ -47,7 +47,7 @@ void window_settings_update(window_settings_t *settings) {
 // callback from text windowobj
 void window_settings_set_window_bgcolour(void *w) {
    window_settings_t *settings = (window_settings_t*)getSelectedWindow()->state;
-   gui_window_t *window = settings->selected;
+   window_t *window = settings->selected;
    uint16_t colour = (uint16_t)hextouint(((windowobj_t*)w)->text);
    window->bgcolour = colour;
    window_clearbuffer(settings->selected, settings->selected->bgcolour);
@@ -58,7 +58,7 @@ void window_settings_set_window_bgcolour(void *w) {
 // callback from colourpicker
 void window_settings_set_window_bgcolour_callback(uint16_t colour) {
    window_settings_t *settings = (window_settings_t*)getSelectedWindow()->state;
-   gui_window_t *window = settings->selected;
+   window_t *window = settings->selected;
    window->bgcolour = colour;
    window_clearbuffer(settings->selected, settings->selected->bgcolour);
    uinttohexstr(colour, settings->w_bgcolour_wo->text);
@@ -69,7 +69,7 @@ void window_settings_set_window_bgcolour_callback(uint16_t colour) {
 // callback from text windowobj
 void window_settings_set_window_txtcolour(void *w) {
    window_settings_t *settings = (window_settings_t*)getSelectedWindow()->state;
-   gui_window_t *window = settings->selected;
+   window_t *window = settings->selected;
    uint16_t colour = (uint16_t)hextouint(((windowobj_t*)w)->text);
    window->txtcolour = colour;
 
@@ -79,7 +79,7 @@ void window_settings_set_window_txtcolour(void *w) {
 // callback from colourpicker
 void window_settings_set_window_txtcolour_callback(uint16_t colour) {
    window_settings_t *settings = (window_settings_t*)getSelectedWindow()->state;
-   gui_window_t *window = settings->selected;
+   window_t *window = settings->selected;
    window->txtcolour = colour;
    uinttohexstr(colour, settings->w_txtcolour_wo->text);
 
@@ -90,7 +90,7 @@ void window_settings_pickbgcolour(void *wo, int x, int y) {
    (void)wo;
    (void)x;
    (void)y;
-   gui_window_t *parent = getSelectedWindow();
+   window_t *parent = getSelectedWindow();
    int popup = windowmgr_add();
    if(popup < 0) return;
    window_settings_t *settings = (window_settings_t*)parent->state;
@@ -103,7 +103,7 @@ void window_settings_picktxtcolour(void *wo, int x, int y) {
    (void)wo;
    (void)x;
    (void)y;
-   gui_window_t *parent = getSelectedWindow();
+   window_t *parent = getSelectedWindow();
    int popup = windowmgr_add();
    if(popup < 0) return;
    window_settings_t *settings = (window_settings_t*)parent->state;
@@ -112,7 +112,7 @@ void window_settings_picktxtcolour(void *wo, int x, int y) {
    window_minimise(getWindow(popup), false);
 }
 
-bool window_settings_init(gui_window_t *window, gui_window_t *selected) {
+bool window_settings_init(window_t *window, window_t *selected) {
    if(selected == NULL)
       return false;
 

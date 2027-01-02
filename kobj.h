@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "ksync.h"
 #include "lib/api/kobj.h"
 
 // resources/objects that the kernel knows how to handle
@@ -13,6 +12,9 @@ typedef int kobj_handle_t; // bits 0-15: index into process->kobj[], bits 16-30:
 
 #define KOBJ_HANDLE_INDEX(h) ((h) & 0xFFFF)
 #define KOBJ_HANDLE_CHECK(uid) ((uid) & 0x7FFF) // bit 31 is clear so handles remain non negative
+
+#define KOBJ_HANDLE_MAKE(h, uid) (h | (KOBJ_HANDLE_CHECK(uid) << 16))
+#define KOBJ_HANDLE_VALID(h, uid) (((uint32_t)h>>16)==(KOBJ_HANDLE_CHECK(uid)))
 
 typedef struct kobj_mapping_t {
     uint32_t paddr;
@@ -52,7 +54,7 @@ typedef struct kobj_ref_t {
     uint32_t rights;
 } kobj_ref_t;
 
-kobj_inst_t *create_kobj_inst(int type, void *data);
+kobj_inst_t *create_kobj_inst(kobj_type_t type, void *data);
 kobj_ref_t *create_kobj_ref(kobj_inst_t *inst, uint32_t rights); // reference to an instance
 void free_kobj_inst(kobj_inst_t *inst);
 void kobj_add_ref(kobj_inst_t *inst); // increment ref count

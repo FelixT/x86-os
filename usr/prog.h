@@ -16,7 +16,18 @@ static inline uint16_t rgb16(uint8_t r, uint8_t g, uint8_t b) {
    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
 }
 
-static inline void write_str_w(char *str, int window) {
+static inline handle_t get_main_window() {
+   handle_t h;
+      asm volatile (
+      "int $0x30"
+      : "=b" (h)
+      : "a" (API_GET_MAIN_WINDOW)
+      : "cc", "memory"
+   );
+   return h;
+}
+
+static inline void write_str_w(char *str, handle_t window) {
    asm volatile(
       "int $0x30"
       :: "a" (API_WRITE_STRING),
@@ -27,7 +38,7 @@ static inline void write_str_w(char *str, int window) {
 }
 
 static inline void write_str(char *str) {
-   write_str_w(str, -1);
+   write_str_w(str, get_main_window());
 }
 
 static inline void yield() {
@@ -57,7 +68,7 @@ static inline bool hcontrol(handle_t h, int operation, uint32_t arg, uint32_t *o
    return success;
 }
 
-static inline surface_t get_surface_w(int window) {
+static inline surface_t get_surface_w(handle_t window) {
    surface_t surface;
    asm volatile (
       "int $0x30"
@@ -71,10 +82,10 @@ static inline surface_t get_surface_w(int window) {
 }
 
 static inline surface_t get_surface() {
-   return get_surface_w(-1);
+   return get_surface_w(get_main_window());
 }
 
-static inline void redraw_w(int w) {
+static inline void redraw_w(handle_t w) {
    asm volatile(
       "int $0x30"
       :: "a" (API_REDRAW_WINDOW),
@@ -84,10 +95,10 @@ static inline void redraw_w(int w) {
 }
 
 static inline void redraw() {
-   redraw_w(-1);
+   redraw_w(get_main_window());
 }
 
-static inline void redraw_region(int x, int y, int width, int height, int window) {
+static inline void redraw_region(int x, int y, int width, int height, handle_t window) {
    asm volatile(
       "int $0x30"
       :: "a" (API_REDRAW_REGION),
@@ -138,7 +149,7 @@ static inline uint32_t get_task_event_count() {
    return event_count;
 }
 
-static inline bool wm_override(wm_action_t action, void *callback, int window) {
+static inline bool wm_override(wm_action_t action, void *callback, handle_t window) {
    bool success;
    asm volatile(
       "int $0x30"
@@ -152,7 +163,7 @@ static inline bool wm_override(wm_action_t action, void *callback, int window) {
    return success;
 }
 
-static inline int get_width_w(int window) {
+static inline int get_width_w(handle_t window) {
    uint32_t output;
 
    asm volatile (
@@ -167,10 +178,10 @@ static inline int get_width_w(int window) {
 }
 
 static inline int get_width() {
-   return get_width_w(-1);
+   return get_width_w(get_main_window());
 }
 
-static inline int get_height_w(int window) {
+static inline int get_height_w(handle_t window) {
    uint32_t output;
 
    asm volatile (
@@ -185,7 +196,7 @@ static inline int get_height_w(int window) {
 }
 
 static inline int get_height() {
-   return get_height_w(-1);
+   return get_height_w(get_main_window());
 }
 
 static inline bool mkdirat(handle_t dir, char *path) {
@@ -263,7 +274,7 @@ static inline void bmp_draw(uint8_t *bmp, int x, int y, int scale, bool white_is
    );
 }
 
-static inline void write_strat_w(char *str, int x, int y, int colour, int window) {
+static inline void write_strat_w(char *str, int x, int y, int colour, handle_t window) {
    // colour=-1 for window text colour
    asm volatile(
       "int $0x30"
@@ -278,10 +289,10 @@ static inline void write_strat_w(char *str, int x, int y, int colour, int window
 }
 
 static inline void write_strat(char *str, int x, int y, int colour) {
-   write_strat_w(str, x, y, colour, -1);
+   write_strat_w(str, x, y, colour, get_main_window());
 }
 
-static inline void clear_w(int w) {
+static inline void clear_w(handle_t w) {
    asm volatile(
       "int $0x30"
       :: "a" (API_CLEAR_WINDOW),
@@ -291,7 +302,7 @@ static inline void clear_w(int w) {
 }
 
 static inline void clear() {
-   clear_w(-1);
+   clear_w(get_main_window());
 }
 
 typedef struct {
@@ -398,7 +409,7 @@ static inline uint32_t get_setting(api_setting_t setting, char *out) {
    return value;
 }
 
-static inline bool set_window_setting(int setting, uint32_t value, int window) {
+static inline bool set_window_setting(int setting, uint32_t value, handle_t window) {
    int out;
    asm volatile (
       "int $0x30;"
@@ -412,7 +423,7 @@ static inline bool set_window_setting(int setting, uint32_t value, int window) {
    return out == 0;
 }
 
-static inline uint32_t get_window_setting(int setting, int window) {
+static inline uint32_t get_window_setting(int setting, handle_t window) {
    uint32_t value;
    asm volatile (
       "int $0x30;"
@@ -425,7 +436,7 @@ static inline uint32_t get_window_setting(int setting, int window) {
    return value;
 }
 
-static inline void set_window_title_w(int window, char *title) {
+static inline void set_window_title_w(handle_t window, char *title) {
    asm volatile (
       "int $0x30;"
       :: "a" (API_SET_WINDOW_TITLE),
@@ -436,7 +447,7 @@ static inline void set_window_title_w(int window, char *title) {
 }
 
 static inline void set_window_title(char *title) {
-   set_window_title_w(-1, title);
+   set_window_title_w(get_main_window(), title);
 }
 
 static inline handle_t openat(handle_t dir, char *path, uint32_t rights, uint32_t flags) {
@@ -572,7 +583,7 @@ static inline void *sbrk(uint32_t increment) {
    return (void*)addr;
 }
 
-static inline void create_scrollbar(void (*callback)(int deltaY, int offsetY, int window), int window) {
+static inline void create_scrollbar(void (*callback)(int deltaY, int offsetY, int window), handle_t window) {
    asm volatile (
       "int $0x30"
       :: "a" (API_CREATE_SCROLLBAR),
@@ -582,7 +593,7 @@ static inline void create_scrollbar(void (*callback)(int deltaY, int offsetY, in
    );
 }
 
-static inline uint32_t set_content_height(uint32_t height, int window) {
+static inline uint32_t set_content_height(uint32_t height, handle_t window) {
    uint32_t width;
    asm volatile (
       "int $0x30"
@@ -596,7 +607,7 @@ static inline uint32_t set_content_height(uint32_t height, int window) {
    return width;
 }
 
-static inline void scroll_to(uint32_t y, int window) {
+static inline void scroll_to(uint32_t y, handle_t window) {
    asm volatile (
       "int $0x30"
       :: "a" (API_SCROLL_TO),
@@ -606,7 +617,7 @@ static inline void scroll_to(uint32_t y, int window) {
    );
 }
 
-static inline void set_window_size(int width, int height, int w) {
+static inline void set_window_size(int width, int height, handle_t w) {
    asm volatile (
       "int $0x30"
       :: "a" (API_SET_WINDOW_SIZE),
@@ -629,7 +640,7 @@ static inline bool focus_process(uint32_t pid) {
    return success;
 }
 
-static inline void set_window_position(int x, int y, int window) {
+static inline void set_window_position(int x, int y, handle_t window) {
    asm volatile (
       "int $0x30"
       :: "a" (API_SET_WINDOW_POSITION),
@@ -645,7 +656,7 @@ typedef struct coord_t {
    int y;
 } coord_t;
 
-static inline coord_t get_window_position(int window) {
+static inline coord_t get_window_position(handle_t window) {
    uint32_t x;
    uint32_t y;
    asm volatile (
@@ -660,7 +671,7 @@ static inline coord_t get_window_position(int window) {
    return coord;
 }
 
-static inline void set_window_minimised(bool minimised, int window) {
+static inline void set_window_minimised(bool minimised, handle_t window) {
    asm volatile (
       "int $0x30"
       :: "a" (API_SET_WINDOW_MINIMISED),
@@ -687,20 +698,20 @@ static inline font_info_t get_font_info() {
    return info;
 }
 
-static inline int create_window(int width, int height) {
-   int index;
+static inline handle_t create_window(int width, int height) {
+   handle_t h;
       asm volatile (
       "int $0x30"
-      : "=b" (index)
+      : "=b" (h)
       : "a" (API_CREATE_WINDOW),
       "b" (width),
       "c" (height)
       : "cc", "memory"
    );
-   return index;
+   return h;
 }
 
-static inline bool close_window(int index) {
+static inline bool close_window(handle_t index) {
    int success;
    asm volatile (
       "int $0x30"

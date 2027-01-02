@@ -38,7 +38,7 @@ void title_draw(wo_t *wo, draw_context_t context) {
    int x = ui->wos[1]->x - 10;
    if(x < 5)
       x = 5;
-   write_strat_w("System settings:", x, 8-ui->scrolled_y, 0, -1);
+   write_strat_w("System settings:", x, 8-ui->scrolled_y, 0, get_main_window());
    draw_line(&context, rgb16(200, 200, 200), x, 18-ui->scrolled_y, false, strlen("System settings")*(get_font_info().width+get_font_info().padding));
 }
 
@@ -66,10 +66,10 @@ wo_t *settings_create_input(wo_t *groupbox, int y, char *text, void (*callback)(
    return input;
 }
 
-wo_t *colourpicker_wos[8]; // colourbox corresponding to each colourpicker dialog window
-
 void settings_colourbox_callback(char *str, int w) {
-   if(colourpicker_wos[w]) {
+   dialog_t *picker = dialog_from_window(w);
+   wo_t *target = picker ? picker->state : NULL; // colourbox that opened the picker
+   if(target) {
       for(int i = 0; i < ui->wo_count; i++) {
          wo_t *wo = ui->wos[i];
          if(wo->type != WO_GROUPBOX) continue;
@@ -77,14 +77,14 @@ void settings_colourbox_callback(char *str, int w) {
          canvas_t *canvas = groupbox->canvas->data;
          wo_t *prev_wo = ui->wos[i];
          for(int j = 0; j < canvas->child_count; j++) {
-            if(canvas->children[j] == colourpicker_wos[w]) {
+            if(canvas->children[j] == target) {
                // found colourbox, previous wo is input box
                label_t *colourbox = canvas->children[j]->data;
                colourbox->colour_bg = (uint16_t)hextouint(str+2);
                set_input_text(prev_wo, str);
                ui_redraw(ui);
                input_t *input = prev_wo->data;
-               input->return_func(prev_wo, -1);
+               input->return_func(prev_wo, get_main_window());
                return;
             }
             
@@ -99,8 +99,7 @@ void settings_colourbox_release(wo_t *wo, int window) {
    label_t *label_data = wo->data;
    int d = dialog_colourpicker(label_data->colour_bg, &settings_colourbox_callback);
    if(d < 0) return;
-   colourpicker_wos[get_dialog(d)->window] = wo;
-   debug_println("Dialog w %i", get_dialog(d)->window);
+   get_dialog(d)->state = wo;
 }
 
 wo_t *settings_create_colourbox(wo_t *groupbox, int y, uint16_t colour) {
@@ -164,7 +163,7 @@ void set_window_txtcolour(wo_t *wo, int window) {
 
 void set_font_padding(int value) {
    set_setting_wrapper(SETTING_SYS_FONT_PADDING, value);
-   clear_w(-1);
+   clear_w(get_main_window());
    ui_redraw(ui);
 }
 
@@ -273,20 +272,20 @@ void resize() {
 int main(int argc, char **args) {
    (void)argc;
    (void)args;
-   set_window_size(360, 280, -1);
-   
-   wm_override(WM_DRAW, 0, -1);
+   handle_t w = get_main_window();
+   set_window_size(360, 280, w);
+   wm_override(WM_DRAW, 0, w);
 
    char buffer[256];
 
    // register as dialog
    int index = get_free_dialog();
    dialog_t *dialog = get_dialog(index);
-   if(!dialog_init(dialog, -1))
+   if(!dialog_init(dialog, get_main_window()))
       exit(1);
    ui = dialog->ui;
 
-   wm_override(WM_RESIZE, &resize, -1);
+   wm_override(WM_RESIZE, &resize, w);
 
    dialog_set_title(dialog, "System Settings");
 
@@ -376,7 +375,7 @@ int main(int argc, char **args) {
    get_setting(SETTING_SYS_FONT_PATH, buffer);
    fontpath_input = settings_create_input(font_group, y, buffer, &set_font);
    fontpath_input->width-=20;
-   wo_t *button = dialog_create_browsebtn(260, y, 20, 20, -1, "o", "/font", &fontpath_browse_callback);
+   wo_t *button = dialog_create_browsebtn(260, y, 20, 20, w, "o", "/font", &fontpath_browse_callback);
    groupbox_add(font_group, button);
    y+=25;
 
@@ -418,7 +417,7 @@ int main(int argc, char **args) {
    get_setting(SETTING_DESKTOP_BGIMG_PATH, buffer);
    bgimg_input = settings_create_input(desktop_group, y, buffer, &set_bgimage);
    bgimg_input->width-=20;
-   button = dialog_create_browsebtn(260, y, 20, 20, -1, "o", "/bmp", &bgimg_browse_callback);
+   button = dialog_create_browsebtn(260, y, 20, 20, w, "o", "/bmp", &bgimg_browse_callback);
    groupbox_add(desktop_group, button);
    y+=25;
 
@@ -453,14 +452,11 @@ int main(int argc, char **args) {
    groupbox_resize(mouse_group, box_width, y + 12);
    box_y += y + 20;
 
-   for(int i = 0; i < 8; i++)
-      colourpicker_wos[i] = NULL;
-
    ui_draw(ui);
 
-   create_scrollbar(&scroll, -1);
+   create_scrollbar(&scroll, w);
    dialog->content_height = box_y;
-   set_content_height(box_y, -1);
+   set_content_height(box_y, w);
 
    while(true) {
       snooze();

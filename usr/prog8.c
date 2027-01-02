@@ -6,7 +6,7 @@
 // ipc shared memory test program
 
 int main(int argc, char **args) {
-   wm_override(WM_DRAW, NULL, -1);
+   wm_override(WM_DRAW, NULL, get_main_window());
 
    // child/client
    if(argc > 0 && strequ(args[0], "child")) {

@@ -379,7 +379,7 @@ uint32_t gui_get_framebuffer_size() {
    return surface.pitch*surface.height*2; // includes row padding
 }
 
-gui_window_t *gui_get_windows() {
+window_t *gui_get_windows() {
    return (void*)getWindow(0);
 }
 

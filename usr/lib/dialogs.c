@@ -82,11 +82,12 @@ void dialog_close(wo_t *wo, int window) {
       end_subroutine();
       return;
    }
+   bool main = window == get_main_window();
    dialog->active = false;
    dialog->ui->closed = true;
    map_free(&dialog->wo_map);
    close_window(window);
-   if(window == -1)
+   if(main)
       exit(0);
 }
 
@@ -208,7 +209,7 @@ void dialog_defaultmenu_minimise(wo_t *menu, int item, int window) {
 }
 
 bool dialog_init(dialog_t *dialog, int window) {
-   if(window < -1) return false;
+   if(window < 0) return false;
    dialog->window = window;
    dialog->surface = get_surface_w(window);
    dialog->ui = ui_init(&dialog->surface, window);
@@ -221,9 +222,10 @@ bool dialog_init(dialog_t *dialog, int window) {
    map_init(&dialog->wo_map, 64);
    strcpy(dialog->title, "Window");
    dialog_init_overrides(window);
-   if(window != -1) {
+   handle_t mainw = get_main_window();
+   if(window != mainw) {
       // set coods to relative of main window
-      coord_t mainw_pos = get_window_position(-1);
+      coord_t mainw_pos = get_window_position(mainw);
       set_window_position(mainw_pos.x + 30, mainw_pos.y + 30, window);
    }
    // setup default menu

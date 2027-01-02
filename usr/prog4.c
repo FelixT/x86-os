@@ -39,7 +39,7 @@ int main(int argc, char **args) {
    (void)argc;
    (void)args;
     dialog = get_dialog(get_free_dialog());
-    if(!dialog_init(dialog, -1))
+    if(!dialog_init(dialog, get_main_window()))
         return 1;
     dialog_set_title(dialog, "Prog4");
 

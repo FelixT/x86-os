@@ -239,23 +239,27 @@ static void task_unmap_stack(task_state_t *task) {
    process_unmap_vm(task->process, task->v_stack_start);
 }
 
+// create task main window on launch
 bool setup_task_window(int index, bool focus, bool minimised) {
    task_state_t *task = &tasks[index];
    process_t *process = task->process;
 
-   int window = windowmgr_add();
-   if(window < 0) return false;
+   int w = windowmgr_add();
+   if(w < 0) return false;
+   window_t *window = getWindow(w);
+   window->owner = process;
+   window->owner_pid = process->uid;
 
    if(focus) {
       windowmgr_focus_swap(NULL);
-      setSelectedWindowIndex(window);
-      window_draw_outline(getWindow(window), false);
+      setSelectedWindowIndex(w);
+      window_draw_outline(window, false);
    }
 
    if(minimised)
-      getWindow(window)->minimised = true;
+      window->minimised = true;
 
-   process->window = window;
+   process->window = w;
    return true;
 }
 
@@ -322,35 +326,40 @@ void freeze_task(int index) {
       return;
    }
 
-   task_reset_windows(index);
+   task_reset_windows(index, false); // keep owner (closing the window still ends task)
 
    task_pause(&tasks[index], PAUSE_CRASH);
    tasks[index].crashed = true;
 }
 
-void task_reset_windows(int task) {
+static void task_reset_window(window_t *window, bool release) {
+   if(release) {
+      window->owner = NULL;
+      window->owner_pid = 0;
+      window->owner_handle = -1;
+   }
+
+   if(window->scrollbar) {
+      window->scrollbar->visible = false;
+      window->scrollbar->return_func = NULL;
+   }
+   if(window->read_task >= 0) // notify window read_task of eof (mirrors window_close)
+      fs_read_window_callback(window, true);
+   window_resetfuncs(window);
+   strcpy(window->title, "KTerm");
+   window_draw_outline(window, true);
+}
+
+void task_reset_windows(int task, bool release) {
    // remove funcs from all associated windows
    int taskw = tasks[task].process->window;
    if(taskw >= 0 && taskw < getWindowCount() && !getWindow(taskw)->closed) {
-      gui_window_t *window = getWindow(taskw);
-
-      if(window->scrollbar) {
-         window->scrollbar->visible = false;
-         window->scrollbar->return_func = NULL;
-      }
-      if(window->read_task >= 0) // notify window read_task of eof (mirrors window_close)
-         fs_read_window_callback(window, true);
-      window_resetfuncs(window);
-      strcpy(window->title, "KTerm");
-      window_draw_outline(window, true);
+      window_t *window = getWindow(taskw);
+      task_reset_window(window, release);
       for(int i = 0; i < window->child_count; i++) {
-         gui_window_t *child = (gui_window_t*)window->children[i];
+         window_t *child = (window_t*)window->children[i];
          if(!child || child->closed) continue;
-         if(child->read_task >= 0)
-            fs_read_window_callback(child, true);
-         window_resetfuncs(child);
-         strcpy(child->title, "KTerm");
-         window_draw_outline(child, true);
+         task_reset_window(child, release);
       }
    }
 }
@@ -371,7 +380,7 @@ static void free_event_queue(task_state_t *task) {
 
 static void end_process(process_t *process, int status) {
    task_state_t *main_thread = process->threads[0];
-   task_reset_windows(main_thread->task_id);
+   task_reset_windows(main_thread->task_id, true);
 
    // free kernel objs
    process_release_kobjs(process);
@@ -988,31 +997,6 @@ page_dir_entry_t *get_current_task_pagedir() {
    return get_current_task_state()->process->page_dir;
 }
 
-int get_task_from_window(int windowIndex) {
-   if(windowIndex < 0) return -1;
-   for(int i = 0; i < TOTAL_TASKS; i++) {
-      task_state_t *task = &tasks[i];
-      if(!task->enabled) continue;
-      if(task->process->window == windowIndex) {
-         return task->process->threads[0] ? task->process->threads[0]->task_id : i; // main thread
-      } else {
-         if(task->process->window < 0) continue;
-         gui_window_t *searchWindow = getWindow(windowIndex);
-         gui_window_t *mainWindow = getWindow(task->process->window);
-         if(!mainWindow || mainWindow->closed) continue;
-         // check children of window
-         for(int x = 0; x < mainWindow->child_count; x++) {
-            gui_window_t *child = mainWindow->children[x];
-            if(child != NULL && child->state != NULL) // dialog
-               continue;
-            if(child == searchWindow)
-               return task->process->threads[0] ? task->process->threads[0]->task_id : i; // main thread
-         }
-      }
-   }
-   return -1;
-}
-
 bool task_execute_subroutine(registers_t *regs, task_event_type_t type, uint32_t addr, uint32_t *args, int argc) {
    if(argc > TASK_EVENT_MAX_ARGS) {
       debug_printf("task_execute_subroutine called with too many args\n");
@@ -1241,11 +1225,11 @@ void process_write_to_window(process_t *process, char *out, bool children) {
    // write to task main window if it exists, otherwise write to fd 1
    int w = process->window;
    if(w >= 0 && w < getWindowCount() && !getWindow(w)->closed) {
-      gui_window_t *window = getWindow(w);
+      window_t *window = getWindow(w);
       window_writestr(out, window->txtcolour, w);
       if(children) {
          for(int i = 0; i < window->child_count; i++) {
-            if(!window->children[i] || ((gui_window_t*)window->children[i])->closed)
+            if(!window->children[i] || ((window_t*)window->children[i])->closed)
                continue;
             window_writestr(out, window->txtcolour, get_window_index_from_pointer(window->children[i]));
          }
@@ -1529,8 +1513,7 @@ kobj_ref_t *process_get_kobj(process_t *process, kobj_handle_t h) {
    if(index >= PROCESS_MAX_KOBJ) return NULL;
    kobj_ref_t *ref = process->kobj[index];
    if(!ref || !ref->inst) return NULL;
-   uint32_t check = (uint32_t)h >> 16;
-   if(check != KOBJ_HANDLE_CHECK(ref->uid)) {
+   if(!KOBJ_HANDLE_VALID(h, ref->uid)) {
       debug_printf("process_get_kobj: stale handle 0x%h (process %u)\n", h, process->uid);
       return NULL;
    }
@@ -1556,7 +1539,7 @@ kobj_handle_t process_acquire_kobj(process_t *process, kobj_inst_t *kobj_inst, u
    if(!ref) return -1;
    process->kobj[h] = ref;
    process->kobj_count++;
-   return h | (KOBJ_HANDLE_CHECK(ref->uid) << 16); // includes checkbits
+   return KOBJ_HANDLE_MAKE(h, ref->uid); // includes checkbits
 }
 
 bool process_release_kobj(process_t *process, kobj_handle_t h) {

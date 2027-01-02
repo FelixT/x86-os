@@ -95,7 +95,7 @@ bool fs_create_pipe(process_t *process, kobj_handle_t *read_end, kobj_handle_t *
 bool fs_pipe_wake_reader(fs_pipe_t *pipe);
 bool fs_pipe_wake_writer(fs_pipe_t *pipe);
 int fs_truncate(fs_file_t *file, int size);
-void fs_read_window_callback(gui_window_t *window, bool eof);
+void fs_read_window_callback(window_t *window, bool eof);
 bool fs_control(kobj_ref_t *ref, process_t *process, int operation, uint32_t arg, uint32_t *out);
 kobj_ref_t *fs_get_ref(process_t *process, handle_t h, uint32_t rights);
 

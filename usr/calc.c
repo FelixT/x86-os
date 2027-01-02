@@ -8,8 +8,9 @@ int main(int argc, char **args) {
    (void)argc;
    (void)args;
 
+   handle_t w = get_main_window();
    printf("Calc\n");
-   wm_override(WM_CHECKCMD, NULL, -1);
+   wm_override(WM_CHECKCMD, NULL, w);
    uint32_t start = (uint32_t)sbrk(0);
    char *buf = (char*)sbrk(0x4000);
    //sbrk(-0x3000);

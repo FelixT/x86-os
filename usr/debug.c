@@ -228,14 +228,14 @@ void search_callback(wo_t *input, int window) {
 int main(int argc, char **args) {
    int index = get_free_dialog();
    dialog = get_dialog(index);
-   if(!dialog_init(dialog, -1))
+   if(!dialog_init(dialog, get_main_window()))
       return 1;
    dialog_set_title(dialog, "CrashManager");
 
    menu = create_menu(5, 5, 345, 215);
    ui_add(dialog->ui, menu);
 
-   wo_t *browsebtn = dialog_create_browsebtn(5, 225, 45, 20, -1, "Browse", "/sys", &browse_callback);
+   wo_t *browsebtn = dialog_create_browsebtn(5, 225, 45, 20, get_main_window(), "Browse", "/sys", &browse_callback);
    ui_add(dialog->ui, browsebtn);
 
    wo_t *searchinput = create_input(60, 225, 60, 20);
@@ -255,7 +255,7 @@ int main(int argc, char **args) {
       uint32_t addr = hextouint(addrhex);
       debug_println("Looking for address 0x%h", addr);
       set_input_text(searchinput, addrhex);
-      search_callback(searchinput, -1);
+      search_callback(searchinput, get_main_window());
    }
 
    ui_redraw(dialog->ui);

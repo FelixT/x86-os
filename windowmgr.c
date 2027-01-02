@@ -19,9 +19,9 @@
 
 int windowCount = 0;
 int gui_selected_window = -1;
-gui_window_t *selectedWindow = NULL;
+window_t *selectedWindow = NULL;
 
-gui_window_t *gui_windows;
+window_t *gui_windows;
 
 uint32_t window_uid_counter = 1;
 
@@ -34,13 +34,12 @@ extern int cursor_oldx;
 extern int cursor_oldy;
 extern bool mouse_heldright;
 extern uint16_t gui_bg;
-extern uint16_t *draw_buffer;
 
 static int *outline_buffer;
 static bool outline_saved = false;
 
-static gui_window_t *dragged_window = NULL;
-static gui_window_t *pressed_window = NULL; // window sent the last click, gets corresponding release
+static window_t *dragged_window = NULL;
+static window_t *pressed_window = NULL; // window sent the last click, gets corresponding release
 
 windowmgr_settings_t wm_settings = {
    .default_window_bgcolour = 0xFFBE, // 0xFFFF
@@ -77,7 +76,7 @@ typedef struct wm_thread_t {
 // task launch thread
 
 typedef struct wm_launch_event_t {
-   char path[256];
+   char path[MAX_PATH];
    char **args;
    int argc;
    bool focus;
@@ -327,7 +326,7 @@ void wm_event(wm_event_type_t type, int x, int y, int relX, int relY, uint16_t c
    wm_event_thread_wake();
 }
 
-gui_window_t *render_order[MAX_WINDOWS];
+window_t *render_order[MAX_WINDOWS];
 
 int getFirstFreeIndex() {
    for(int i = 0; i < windowCount; i++) {
@@ -360,7 +359,7 @@ void update_render_order() {
       }
       render_order[0] = selectedWindow;
    } else if(found > 0) {
-      gui_window_t *temp = render_order[found];
+      window_t *temp = render_order[found];
       for(int i = found; i > 0; i--) {
          render_order[i] = render_order[i-1];
       }
@@ -386,25 +385,25 @@ int getWindowCount() {
    return windowCount;
 }
 
-gui_window_t *getWindow(int index) {
+window_t *getWindow(int index) {
    return &gui_windows[index];
 }
 
-gui_window_t *get_window_checked(int index, uint32_t uid) {
+window_t *get_window_checked(int index, uint32_t uid) {
    if(index < 0 || index >= windowCount) return NULL;
-   gui_window_t *window = &gui_windows[index];
+   window_t *window = &gui_windows[index];
    if(window->closed || window->uid != uid) return NULL;
    return window;
 }
 
-gui_window_t *getSelectedWindow() {
+window_t *getSelectedWindow() {
    if(gui_selected_window == -1) return NULL;
    return &gui_windows[gui_selected_window];
 }
 
 void window_close(int windowIndex, bool end) {
    if(windowIndex < 0 || windowIndex >= getWindowCount()) return;
-   gui_window_t *window = getWindow(windowIndex);
+   window_t *window = getWindow(windowIndex);
    if(window->closed) return;
    if(pressed_window == window) pressed_window = NULL;
 
@@ -419,28 +418,28 @@ void window_close(int windowIndex, bool end) {
       return;
    }
 
-   int task = get_task_from_window(windowIndex);
-   task_state_t *task_state = task > -1 ? &gettasks()[task] : NULL;
-   bool ending_task = end && task_state && task_state->process->window == windowIndex;
+   process_t *process = process_from_window(window);
+   task_state_t *task_state = process ? process->threads[0] : NULL;
+   bool task_ending = end && process && process->window == windowIndex; // closing main window with end=true
    task_state_t *read_task = window->read_task >= 0 ? &gettasks()[window->read_task] : NULL;
+   bool read_task_ending = task_ending && read_task && read_task->process == process;
 
    // notify window read_task (unless it's about to be killed)
-   if(read_task && read_task->enabled && (!ending_task || read_task->process != task_state->process))
+   if(read_task && !read_task_ending)
       fs_read_window_callback(window, true);
 
    bool do_callback = false;
-   int cindex = task_state ? get_cindex_from_window(task_state, window) : -2;
-   if(ending_task) {
-      if(end_task(task, END_STATUS_KILLED_WINDOW) != END_DONE)
+   if(task_ending) {
+      if(end_task(task_state->task_id, END_STATUS_KILLED_WINDOW) != END_DONE)
          return; // failed or deferred: keep window open, the task still uses it
    } else {
       if(task_state && get_current_task_state()->process != task_state->process)
-         do_callback = true; // don't notify for windows task itself closed
+         do_callback = true; // don't notify for windows the process itself closed
    }
 
    // call close func if set
    if(do_callback && window->close_func != NULL) {
-      uint32_t args[1] = { cindex };
+      uint32_t args[1] = { window_get_handle(process, window) };
       wm_call_subroutine(task_state, E_CLOSE, (uint32_t)(window->close_func), args, 1);
       window->close_func = NULL;
       return; // task has to close window
@@ -450,18 +449,9 @@ void window_close(int windowIndex, bool end) {
       setSelectedWindowIndex(-1);
 
    // remove from parent's child list
-   if(window->parent) {
-      gui_window_t *p = window->parent;
-      for(int i = 0; i < p->child_count; i++) {
-         if(p->children[i] == window) {
-            p->children[i] = NULL;
-            break;
-         }
-      }
-      window->parent = NULL;
-   }
+   window_remove_child(window);
 
-   if(!ending_task && task_state && task_state->process->window == windowIndex)
+   if(!task_ending && task_state && task_state->process->window == windowIndex)
       task_state->process->window = -1;
 
    window->closed = true;
@@ -502,9 +492,11 @@ void window_close(int windowIndex, bool end) {
       }
    }
 
+   window_detach_inst(window);
+
    // take children with them
    for(int i = 0; i < window->child_count; i++) {
-      gui_window_t *child = (gui_window_t*)window->children[i];
+      window_t *child = (window_t*)window->children[i];
       if(child == NULL || child->closed) continue;
       window_close(get_window_index_from_pointer(child), false);
    }
@@ -513,7 +505,7 @@ void window_close(int windowIndex, bool end) {
       window_minimise(render_order[0], false);
 }
 
-bool window_init(gui_window_t *window) {
+static bool window_init(window_t *window) {
    window->uid = window_uid_counter++;
    if(window_uid_counter == 0)
       window_uid_counter = 1;
@@ -546,6 +538,11 @@ bool window_init(gui_window_t *window) {
    window->child_count = 0;
    window->parent = NULL;
    window->read_task = -1;
+   window->hide_outline = false;
+   window->inst = NULL;
+   window->owner = NULL;
+   window->owner_pid = 0;
+   window->owner_handle = -1;
 
    window_resetfuncs(window);
    // no window objects
@@ -565,7 +562,10 @@ bool window_init(gui_window_t *window) {
 
    window->framebuffer_size = size;
    window->framebuffer = page_alloc(size);
-   if(!window->framebuffer) return false;
+   if(!window->framebuffer) {
+      kfree(window->cmd_history[0]);
+      return false;
+   }
    
    surface_t surface;
    surface.width = window->width;
@@ -579,7 +579,7 @@ bool window_init(gui_window_t *window) {
    return true;
 }
 
-void window_resetfuncs(gui_window_t *window) {
+void window_resetfuncs(window_t *window) {
    // reset all functions
    window->keypress_func = &window_term_keypress;
    window->draw_func = &window_term_draw;
@@ -597,7 +597,7 @@ void window_resetfuncs(gui_window_t *window) {
    window->mouseout_func = NULL;
 }
 
-void window_removefuncs(gui_window_t *window) {
+void window_removefuncs(window_t *window) {
    // reset all functions
    window->keypress_func = NULL;
    window->keyrelease_func = NULL;
@@ -627,7 +627,7 @@ int windowmgr_add() {
       }
    }
 
-   gui_window_t *window = &gui_windows[index];
+   window_t *window = &gui_windows[index];
    if(window_init(window)) {
       int screenW = gui_get_width();
       int screenH = gui_get_height();
@@ -673,7 +673,7 @@ void cursor_show(bool hidden) {
    gui_cursor_draw();
 }
 
-void window_draw_outline(gui_window_t *window, bool occlude) {
+void window_draw_outline(window_t *window, bool occlude) {
    if(window->closed || window->minimised) return;
 
    if(occlude) {
@@ -685,7 +685,7 @@ void window_draw_outline(gui_window_t *window, bool occlude) {
          if(render_order[i]->minimised)
             continue;
          
-         gui_window_t *win = render_order[i];
+         window_t *win = render_order[i];
          if(window->x - 1 < win->x + win->width
          && window->x + window->width + 1 > win->x
          && window->y - 1 < win->y + win->height
@@ -776,14 +776,14 @@ void window_draw_outline(gui_window_t *window, bool occlude) {
    cursor_show(cursor_hidden);
 }
 
-void window_draw_content_region(gui_window_t *window, int offsetX, int offsetY, int width, int height, bool do_occlude) {
+void window_draw_content_region(window_t *window, int offsetX, int offsetY, int width, int height, bool do_occlude) {
    if(!window->framebuffer) return;
    if(window->closed || window->minimised) return;
 
    int winX = window->x;
    int winY = window->y + TITLEBAR_HEIGHT;
-   int winW = window->width;
-   int winH = window->height - TITLEBAR_HEIGHT;
+   int winW = window->surface.width;
+   int winH = window->surface.height;
 
    // clamp drawing to window content bounds
    int maxX = offsetX + width;
@@ -815,7 +815,7 @@ void window_draw_content_region(gui_window_t *window, int offsetX, int offsetY, 
       if(render_order[i] == window)
          break;
       
-      gui_window_t *win = render_order[i];
+      window_t *win = render_order[i];
       if(win->minimised) continue;
       if(!(winX >= win->x + win->width + 2
       || winX + winW <= win->x - 1
@@ -845,7 +845,7 @@ void window_draw_content_region(gui_window_t *window, int offsetX, int offsetY, 
                   break;
                }
                
-               gui_window_t *win = render_order[i];
+               window_t *win = render_order[i];
                if(win->minimised) continue;
 
                bool in_outline = screenX >= win->x - 1 && screenX <= win->x + win->width
@@ -875,11 +875,11 @@ void window_draw_content_region(gui_window_t *window, int offsetX, int offsetY, 
    cursor_show(cursor_hidden);
 }
 
-void window_draw_content(gui_window_t *window, bool occlude) {
+void window_draw_content(window_t *window, bool occlude) {
    window_draw_content_region(window, 0, 0, window->width, window->height - TITLEBAR_HEIGHT, occlude);
 }
 
-void window_disable(gui_window_t *window) {
+void window_disable(window_t *window) {
    for(int y = 0; y < window->height - TITLEBAR_HEIGHT; y+=2) {
       for(int x = 0; x < window->width; x+=2) {
          window->surface.buffer[y * window->width + x] = rgb16(150, 150, 150);
@@ -888,7 +888,7 @@ void window_disable(gui_window_t *window) {
    window->disabled = true;
 }
  
-void window_draw(gui_window_t *window, bool occlude) {
+void window_draw(window_t *window, bool occlude) {
    if(window->closed || window->minimised) return;
 
    if(window->resized) {
@@ -927,7 +927,7 @@ void windowmgr_getproperties() {
    default_menu->menuhovered = -1;
 
    // show selected window settings 
-   gui_window_t *selected = getSelectedWindow();
+   window_t *selected = getSelectedWindow();
    if(!selected) {
       // get system settings
       wm_queue_launch("/sys/settings.elf", NULL, 0, true, false);
@@ -943,8 +943,8 @@ void windowmgr_getproperties() {
 }
 
 // focus new window
-void windowmgr_focus_swap(gui_window_t *window) {
-   gui_window_t *old_window = selectedWindow;
+void windowmgr_focus_swap(window_t *window) {
+   window_t *old_window = selectedWindow;
    if(window == old_window) return;
 
    setSelectedWindowIndex(get_window_index_from_pointer(window));
@@ -971,7 +971,7 @@ void windowmgr_focus_swap(gui_window_t *window) {
    menubar_draw();
 }
 
-void window_minimise(gui_window_t *window, bool minimise) {
+void window_minimise(window_t *window, bool minimise) {
    if(minimise) {
       if(!window->minimised) {
          window->minimised = true;
@@ -1036,22 +1036,20 @@ void windowmgr_init() {
    strcpy(wm_settings.font_path, "/font/7.fon");
 
    // assigned fixed memory for MAX_WINDOWS windows for now for simplicity
-   gui_windows = kmalloc(sizeof(gui_window_t) * MAX_WINDOWS);
+   gui_windows = kmalloc(sizeof(window_t) * MAX_WINDOWS);
    outline_buffer = kmalloc(sizeof(int) * (surface.width + surface.height + 4));
-   memset(gui_windows, 0, sizeof(gui_window_t) * MAX_WINDOWS);
+   memset(gui_windows, 0, sizeof(window_t) * MAX_WINDOWS);
    for(int i = 0; i < MAX_WINDOWS; i++)
       render_order[i] = NULL;
    // Init with one (debug) window
-   window_init(&gui_windows[0]);
-   strcpy(gui_windows[0].title, "Debug Log");
-   gui_windows[0].active = true;
-   gui_windows[0].x = 100;
-   gui_windows[0].y = 100;
+   windowmgr_add();
    setSelectedWindowIndex(0);
-   windowCount++;
-   render_order[0] = &gui_windows[0];
-   window_draw_outline(&gui_windows[0], false);
-   window_draw(&gui_windows[0], true);
+   window_t *window = &gui_windows[0];
+   window->x = 100;
+   window->y = 100;
+   strcpy(window->title, "Debug Log");
+   window_draw_outline(window, false);
+   window_draw(window, true);
 
    // set up default menu
    default_menu = (windowobj_t*)kmalloc(sizeof(windowobj_t));
@@ -1296,11 +1294,12 @@ static void windowmgr_launch_desktop() {
 
 static void windowmgr_quitselected() {
    if(!selectedWindow) return;
-   int task = get_task_from_window(gui_selected_window);
-   if(task < 0) return;
-   int w = get_task_window(task);
+   process_t *process = process_from_window(selectedWindow);
+   if(!process) return;
+   int w = process->window;
    if(w < 0) {
-      end_task(task, END_STATUS_KILLED);
+      task_state_t *task = process->threads[0];
+      end_task(task->task_id, END_STATUS_KILLED);
       gui_redrawall();
       return;
    }
@@ -1308,14 +1307,14 @@ static void windowmgr_quitselected() {
    gui_redrawall();
 }
 
-static gui_window_t *window_menu_targets[MENUBAR_MAX_MENU_SIZE];
+static window_t *window_menu_targets[MENUBAR_MAX_MENU_SIZE];
 static uint32_t window_menu_target_uids[MENUBAR_MAX_MENU_SIZE];
 
 static void windowmgr_select_window() {
    if(!open_menu) return;
    int index = open_menu->menu.menuhovered;
    if(index < 0 || index >= MENUBAR_MAX_MENU_SIZE) return;
-   gui_window_t *w = window_menu_targets[index];
+   window_t *w = window_menu_targets[index];
    if(w && !w->closed && w->uid == window_menu_target_uids[index])
       window_minimise(w, false);
 }
@@ -1328,13 +1327,11 @@ void menubar_open_window_menu(wm_menubar_menu_t *menu) {
    for(int i = 0; i < MENUBAR_MAX_MENU_SIZE; i++)
       window_menu_targets[i] = NULL;
 
-   if(gui_selected_window < 0) return;
-   int task = get_task_from_window(gui_selected_window);
-   if(task < 0) return;
-   task_state_t *task_state = &gettasks()[task];
-   process_t *process = task_state->process;
+   if(!selectedWindow) return;
+   process_t *process = process_from_window(selectedWindow);
+   if(!process) return;
    if(!process || process->window < 0) return;
-   gui_window_t *window = getWindow(process->window);
+   window_t *window = getWindow(process->window);
    if(window->closed) return;
    char buf[256];
    sprintf(buf, "%s%s%s", window->title, window->active?" (selected)":"", window->minimised?" (minimised)":"");
@@ -1342,7 +1339,7 @@ void menubar_open_window_menu(wm_menubar_menu_t *menu) {
    window_menu_target_uids[menu->menu.menuitem_count] = window->uid;
    menubar_menu_add_item(menu, &windowmgr_select_window, buf);
    for(int i = 0; i < window->child_count; i++) {
-      gui_window_t *w = window->children[i];
+      window_t *w = window->children[i];
       if(!w) continue;
       if(menu->menu.menuitem_count == MENUBAR_MAX_MENU_SIZE) break;
       sprintf(buf, "%s%s%s", w->title, w->active?" (selected)":"", w->minimised?" (minimised)":"");
@@ -1404,13 +1401,10 @@ void menubar_init() {
 wm_menubar_t *menubar_current() {
    wm_menubar_t *menubar = &desktop_menubar;
    if(selectedWindow) {
-      int task = get_task_from_window(gui_selected_window);
-      if(task >= 0) {
-         process_t *process = gettasks()[task].process;
-         if(process) {
-            default_menubar.menus[1].button.text = getWindow(process->window)->title;
-            menubar = &default_menubar;
-         }
+      process_t *process = process_from_window(selectedWindow);
+      if(process && process->window >= 0) {
+         default_menubar.menus[1].button.text = getWindow(process->window)->title;
+         menubar = &default_menubar;
       }
    }
 
@@ -1644,8 +1638,8 @@ extern char scan_to_char(int scan_code, bool caps);
 
 void windowmgr_swap_window() {
    // find next in render order after the selected window, wrapping to the first
-   gui_window_t *target = NULL;
-   gui_window_t *first = NULL;
+   window_t *target = NULL;
+   window_t *first = NULL;
    bool foundsel = selectedWindow == NULL; // nothing selected: take the first
    for(int i = 0; i < windowCount; i++) {
       if(render_order[i] == NULL) continue;
@@ -1680,7 +1674,7 @@ bool wm_check_shortcut(int scan_code) {
    }
    // alt+up
    if(scan_code == 72) {
-      gui_window_t *first = render_order[0];
+      window_t *first = render_order[0];
       if(first && !first->active && first->minimised)
          window_minimise(first, false);
       return true;
@@ -1790,7 +1784,7 @@ void windowmgr_keypress(int scan_code) {
 
 bool clicked_on_window(int index, int x, int y) {
    if(index < 0) return false;
-   gui_window_t *window = getWindow(index);
+   window_t *window = getWindow(index);
    if(!window || window->closed) return false;
 
    if(window->toolbar_pos >= 0 && // discard hidden (overflowed)
@@ -1860,7 +1854,7 @@ bool clicked_on_window(int index, int x, int y) {
 void windowmgr_dragged(int x, int y, int relX, int relY) {
    windowmgr_mousemove(x, y, true);
 
-   gui_window_t *window = getSelectedWindow();
+   window_t *window = getSelectedWindow();
    if(selectedWindow == NULL || !selectedWindow->active) return;
 
    if(!selectedWindow->dragged && !selectedWindow->resized) {
@@ -1952,7 +1946,7 @@ bool windowmgr_click(int x, int y) {
    if(clicked_on_window(getSelectedWindowIndex(), x, y))
       return true; // clicked on selected
       
-   gui_window_t *clicked = NULL;
+   window_t *clicked = NULL;
 
    // check other windows
    for(int i = 0; i < getWindowCount(); i++) {
@@ -1982,7 +1976,7 @@ bool windowmgr_click(int x, int y) {
 }
 
 void windowmgr_release(int x, int y) {
-   gui_window_t *pressed = pressed_window;
+   window_t *pressed = pressed_window;
    pressed_window = NULL;
 
    if(wm_wo_mouse_event(MOUSE_RELEASE, x, y))
@@ -2006,7 +2000,7 @@ void windowmgr_release(int x, int y) {
       window_release(pressed, relX, relY);
    }
 
-   gui_window_t *window = dragged_window ? dragged_window : getSelectedWindow();
+   window_t *window = dragged_window ? dragged_window : getSelectedWindow();
    dragged_window = NULL;
    if(!window) return;
    if(window->dragged) {
@@ -2062,8 +2056,7 @@ void windowmgr_rightclick(int x, int y) {
       }
    }
 
-   if(wm_wo_mouse_event(MOUSE_RIGHTCLICK, x, y))
-      return;
+   wm_wo_mouse_event(MOUSE_RIGHTCLICK, x, y);
 }
 
 void windowmgr_draw() {
@@ -2093,8 +2086,8 @@ void windowmgr_redrawall() {
    desktop_draw();
    // draw all windows
    // save render order
-   gui_window_t *saved_order[MAX_WINDOWS];
-   memcpy(saved_order, render_order, sizeof(gui_window_t*)*MAX_WINDOWS);
+   window_t *saved_order[MAX_WINDOWS];
+   memcpy(saved_order, render_order, sizeof(window_t*)*MAX_WINDOWS);
    for(int i = getWindowCount()-1; i >= 0; i--) {
       if(saved_order[i] == NULL) continue;
       saved_order[i]->needs_redraw = true;
@@ -2134,10 +2127,10 @@ void windowmgr_redraw_rect(rect_t clip) {
    desktop_draw();
    // draw all windows
    // save render order
-   gui_window_t *saved_order[MAX_WINDOWS];
-   memcpy(saved_order, render_order, sizeof(gui_window_t*)*MAX_WINDOWS);
+   window_t *saved_order[MAX_WINDOWS];
+   memcpy(saved_order, render_order, sizeof(window_t*)*MAX_WINDOWS);
    for(int i = getWindowCount()-1; i >= 0; i--) {
-      gui_window_t *window = saved_order[i];
+      window_t *window = saved_order[i];
       if(!window) continue;
       // outer bounds include outline (-1) and shadow (+2)
       if(window->x - 1 >= clip.x + clip.w || window->x + window->width + 2 <= clip.x
@@ -2306,7 +2299,7 @@ void windowmgr_mousemove(int x, int y, bool mouse_held) {
 }
 
 void windowmgr_scroll(int y, int w) {
-   gui_window_t *window = w < 0 ? getSelectedWindow() : getWindow(w);
+   window_t *window = w < 0 ? getSelectedWindow() : getWindow(w);
    if(!window || window->closed) return;
    int offsetY;
    if(w < 0) {
@@ -2317,13 +2310,10 @@ void windowmgr_scroll(int y, int w) {
    window_scroll_to(NULL, window, offsetY);
 }
 
-// just store index in struct lol(!) or at least do pointer maths
-int get_window_index_from_pointer(gui_window_t *window) {
+int get_window_index_from_pointer(window_t *window) {
    if(!window) return -1;
-   for(int i = 0; i < windowCount; i++) {
-      if(window == &gui_windows[i]) return i;
-   }
-   return -1;
+   int i = window - gui_windows;
+   return i >= 0 && i < MAX_WINDOWS ? i : -1;
 }
 
 // temp solution, check for existing mapping of window framebuffer
@@ -2350,7 +2340,7 @@ void window_unmap_buffer(uint32_t fb_paddr) {
    }
 }
 
-bool window_resize(registers_t *regs, gui_window_t *window, int width, int height, bool callback) {
+bool window_resize(registers_t *regs, window_t *window, int width, int height, bool callback) {
    width = max(width, 20);
    height = max(height, 20);
    int maxwidth = surface.width - 5;
@@ -2423,28 +2413,27 @@ bool window_resize(registers_t *regs, gui_window_t *window, int width, int heigh
    }
 
    // call resize func if exists
-   int index = get_window_index_from_pointer(window);
-   int task = get_task_from_window(index);
-   task_state_t *task_state = task >= 0 ? &gettasks()[task] : NULL;
-   if(callback && task_state && window->resize_func) {
+   process_t *process = process_from_window(window);
+   if(callback && process && window->resize_func) {
       int w = width - (window->scrollbar && window->scrollbar->visible ? 14 : 0);
       int h = height - TITLEBAR_HEIGHT;
-      vm_region_t *region = process_alloc_vm(task_state->process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
+      vm_region_t *region = process_alloc_vm(process, VM_WINDOW, window->framebuffer_size, VM_FLAG_WRITE, NULL);
       if(region) {
-         if(!map_size(task_state->process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0)) {
-            process_unmap_vm(task_state->process, region->vaddr);
+         if(!map_size(process->page_dir, (uint32_t)window->framebuffer, region->vaddr, region->size, 1, 1, 0)) {
+            process_unmap_vm(process, region->vaddr);
             region = NULL;
          }
       }
       if(!region) {
-         debug_printf("Mapping window %i region size 0x%h to task %i failed\n", index, window->framebuffer_size, task);
+         debug_printf("Mapping window %i region size 0x%h failed\n", get_window_index_from_pointer(window), window->framebuffer_size);
          return true; // resize still went through
       }
-      uint32_t args[4] = { region->vaddr, w, h, get_cindex_from_window(task_state, window) };
+      uint32_t args[4] = { region->vaddr, w, h, window_get_handle(process, window) };
+      task_state_t *task = process->threads[0];
       if(regs)
-         task_call_subroutine(regs, task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
+         task_call_subroutine(regs, task, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
       else
-         wm_call_subroutine(task_state, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
+         wm_call_subroutine(task, E_RESIZE, (uint32_t)(window->resize_func), args, 4);
    }
 
    if(scrollerhidden) {
@@ -2460,40 +2449,37 @@ windowmgr_settings_t *windowmgr_get_settings() {
    return &wm_settings;
 }
 
-// get 'cindex' of currently selected window
-// main task window has index -1, children 0+, not found -2
-int get_cindex(task_state_t *task) {
-   int w = get_task_window(task->task_id); // main window of current task
-   if(w < 0)
-      return -2;
-
-   gui_window_t *window = getWindow(w);
-   if(window == NULL || window->closed)
-      return -2;
-   if(window == selectedWindow)
-      return -1;
-   for(int i = 0; i < window->child_count; i++) {
-      gui_window_t *child = window->children[i];
-      if(child && child->active && child == selectedWindow)
-         return i;
-   }
-   return -2;
+process_t *process_from_window(window_t *window) {
+   if(!window->owner || window->owner_pid != window->owner->uid)
+      return NULL;
+   return window->owner;
 }
 
-int get_cindex_from_window(task_state_t *task, gui_window_t *window) {
-   int w = get_task_window(task->task_id); // main window of current task
-   gui_window_t *mainwin = getWindow(w);
-   if(w < 0)
-      return -2;
-
-   if(window == NULL || window->closed)
-      return -2;
-   if(window == mainwin)
-      return -1; // main window
-   for(int i = 0; i < mainwin->child_count; i++) {
-      gui_window_t *child = mainwin->children[i];
-      if(child && child == window)
+int window_find_child_slot(window_t *parent) {
+   for(int i = 0; i < W_CHILDCOUNT; i++) {
+      if(!parent->children[i])
          return i;
    }
-   return -2;
+   return -1;
+}
+
+void window_add_child(window_t *parent, window_t *window, int index) {
+   parent->children[index] = window;
+   window->parent = parent;
+   parent->child_count = max(parent->child_count, index+1);
+}
+
+// remove from parent's child list
+void window_remove_child(window_t *window) {
+   if(!window->parent) return;
+   window_t *p = window->parent;
+   for(int i = 0; i < p->child_count; i++) {
+      if(p->children[i] == window) {
+         p->children[i] = NULL;
+         if(p->child_count == i+1)
+            p->child_count--;
+         break;
+      }
+   }
+   window->parent = NULL;
 }

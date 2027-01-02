@@ -5,7 +5,7 @@
 #include "fat.h"
 
 typedef struct window_popup_dialog_t {
-   gui_window_t *parent;
+   window_t *parent;
    uint32_t parent_uid;
    windowobj_t *wo_okbtn;
    void (*callback_func)(void *dialog);
@@ -17,12 +17,12 @@ typedef struct window_popup_dialog_t {
 
 typedef struct window_popup_colourpicker_t {
    void (*callback_func)(uint16_t colour);
-   gui_window_t *parent;
+   window_t *parent;
    uint32_t parent_uid;
 } window_popup_colourpicker_t;
 
-window_popup_dialog_t *window_popup_dialog(gui_window_t *window, gui_window_t *parent, char *text);
-window_popup_colourpicker_t *window_popup_colourpicker(gui_window_t *window, gui_window_t *parent, void (*callback)(uint16_t colour), uint16_t colour);
+window_popup_dialog_t *window_popup_dialog(window_t *window, window_t *parent, char *text);
+window_popup_colourpicker_t *window_popup_colourpicker(window_t *window, window_t *parent, void (*callback)(uint16_t colour), uint16_t colour);
 void show_endtask_dialog(int task_id, uint32_t process_uid, uint16_t int_no);
 
 #endif
